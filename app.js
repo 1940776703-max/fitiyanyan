@@ -146,7 +146,7 @@ function makeDefaults(){
       ignoreRate:IGNORE_RATE,ignoreEnabled:false,
       quoteReply:false,quoteRate:0,
       joinSentences:false,
-      spellEnabled:false,spellCount:'1-2',
+      spellEnabled:false,spellCount:'2-3',
       notify:false,
       keepAlive:true,
       autoHangup:false,
@@ -208,7 +208,7 @@ function normalize(s){
   /* 已读不回概率固定 15%，忽略历史数据中用户自设值 */
   out.config.ignoreRate=IGNORE_RATE;
   out.config.spellEnabled=!!out.config.spellEnabled;
-  if(['1-2','2-3'].indexOf(out.config.spellCount)<0)out.config.spellCount='1-2';
+  if(['2-3','3-4'].indexOf(out.config.spellCount)<0)out.config.spellCount='2-3';
   if(['text','check'].indexOf(out.config.readMode)<0)out.config.readMode='text';
   delete out.config.readText;
   if(['auto','light','dark'].indexOf(out.config.theme)<0)out.config.theme='auto';
@@ -621,9 +621,9 @@ function cardPool(){
   const insp=(state.inspiration||[]).filter(c=>c&&String(c.text||'').trim()).map(c=>({text:String(c.text),image:null}));
   return base.concat(insp);
 }
-// 拼字：按用户选择的 1-2 / 2-3 随机决定字词个数，再从固定 200 字词中完全随机不重复抽取，无任何概率权重
+// 拼字：按用户选择的 2-3 / 3-4 随机决定字词个数，再从固定 200 字词中完全随机不重复抽取，无任何概率权重
 function spellText(){
-  const range=state.config.spellCount==='2-3'?[2,3]:[1,2];
+  const range=state.config.spellCount==='3-4'?[3,4]:[2,3];
   const n=range[0]+Math.floor(Math.random()*(range[1]-range[0]+1));
   const used=new Set(),parts=[];
   while(parts.length<n){
@@ -684,7 +684,7 @@ function ensureNotifyPermission(){
 function registerSW(){
   if(!('serviceWorker' in navigator))return Promise.resolve(null);
   if(swReg)return Promise.resolve(swReg);
-  return navigator.serviceWorker.register('./sw.js?v=19',{scope:'./'})
+  return navigator.serviceWorker.register('./sw.js?v=21',{scope:'./'})
     .then(reg=>{swReg=reg;syncSWConfig();syncPeriodic();return reg;})
     .catch(()=>null);
 }
@@ -1158,6 +1158,8 @@ function plusPanelHTML(){
   '</div>';
 }
 function togglePlusMenu(){
+  /* 展开/收起面板只改变底部占位，必须保持当前消息滚动位置，不能弹回顶部或跳到底部 */
+  const scroller=$('#chat-scroll');const keepScroll=scroller?scroller.scrollTop:null;
   ui.plusOpen=!ui.plusOpen;
   const btn=$('.plus-btn[data-act="plus-menu"]');
   if(btn)btn.classList.toggle('open',ui.plusOpen);
@@ -1173,7 +1175,7 @@ function togglePlusMenu(){
   }else if(panel){
     panel.hidden=true;
   }
-  if(ui.screen==='chat')scrollBottom(true);
+  if(ui.screen==='chat'&&keepScroll!=null)scrollBottom(keepScroll);
 }
 function closePlusMenu(){
   if(!ui.plusOpen)return;
@@ -1608,7 +1610,7 @@ function quoteRateRow(){
 }
 function spellCountRow(){
   if(!state.config.spellEnabled)return '<div class="row rate-row dim locked" data-act="spell-count-locked"><span>拼字数量</span><span class="rate-off">关闭</span></div>';
-  const opts=[['1-2','1-2 字'],['2-3','2-3 字']];
+  const opts=[['2-3','2-3 字'],['3-4','3-4 字']];
   const btns=opts.map(x=>'<button class="rate-btn'+(state.config.spellCount===x[0]?' active':'')+'" data-act="spell-count" data-val="'+x[0]+'">'+x[1]+'</button>').join('');
   return '<div class="row rate-row"><span>拼字数量</span><span class="rate-toggle">'+btns+'</span></div>';
 }
@@ -1960,7 +1962,7 @@ const ACTIONS={
   'confirm-yes':()=>{const f=ui.pendingConfirm;ui.pendingConfirm=null;closeModal();if(f)f();},
   'quote-rate':t=>{state.config.quoteRate=Number(t.dataset.val)||100;saveState();renderCurrent();},
   'quote-rate-locked':()=>alertBox('引用回复功能未打开','请先打开「引用回复」开关，再调整概率。'),
-  'spell-count':t=>{state.config.spellCount=t.dataset.val==='2-3'?'2-3':'1-2';saveState();renderCurrent();},
+  'spell-count':t=>{state.config.spellCount=t.dataset.val==='3-4'?'3-4':'2-3';saveState();renderCurrent();},
   'spell-count-locked':()=>alertBox('拼字发送未打开','请先打开「拼字发送」开关，再选择拼字数量。'),
   'read-mode':t=>{state.config.readMode=t.dataset.val==='check'?'check':'text';saveState();renderCurrent();},
   'read-mode-locked':()=>alertBox('显示已读未打开','请先打开「显示已读」开关，再选择已读样式。'),
