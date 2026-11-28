@@ -32,13 +32,11 @@ const REACTION_EMOJIS=Object.freeze(['😀','😂','🥰','😎','🤔','😭','
 const IGNORE_RATE=15;
 const POKE_TEXTS=['拍了拍对方的肩膀','亲了亲对方的脸','拍了拍对方的小脑袋','戳了戳对方的脸','拍了拍对方的背','给对方比了个心','拍了拍对方的头像','轻轻拍了拍对方','揉了揉对方的头发','捏了捏对方的脸','拍了拍对方的胳膊','戳了戳对方的小脑袋','给对方送了一个拥抱','拍了拍对方说加油'];
 const isSpecialGroup=n=>n===STICKER_GROUP||n===EMOJI_GROUP||n===POKE_GROUP;
-const MAX_REACTIONS=2;
-/* emoji 反馈：每个会话同一时间只允许一个反馈周期；15% 触发，目标限定用户最新 20 条，1~5 分钟内落地 */
-const REACTION_RATE=15;
-const REACTION_WINDOW=20;
-const REACTION_BATCH_MAX=10;
-const REACTION_DELAY_MIN_MS=60*1000;
-const REACTION_DELAY_MAX_MS=5*60*1000;
+const MAX_REACTIONS=1;
+/* emoji 反馈：用户每条消息独立 10% 概率被反馈；命中则该条消息在 10 秒~3 分钟后获得一个随机 emoji */
+const REACTION_RATE=10;
+const REACTION_DELAY_MIN_MS=10*1000;
+const REACTION_DELAY_MAX_MS=3*60*1000;
 function normalizeReactions(m){
   const raw=Array.isArray(m&&m.reactions)?m.reactions:(m&&m.reaction?[m.reaction]:[]);
   const out=[];
@@ -263,22 +261,13 @@ function normalize(s){
   }
   out.pendingReactions={};
   if(s.pendingReactions&&typeof s.pendingReactions==='object'){
-    const valid=[];
+    /* 每条消息独立一条待反馈记录（以消息 id 为键天然去重）；仅校验消息仍存在且反应未满 */
     Object.keys(s.pendingReactions).forEach(mid=>{
       const p=s.pendingReactions[mid];if(!p)return;
       const conv=out.conversations.find(c=>c.id===p.convId);if(!conv)return;
-      const recentIds=conv.messages.filter(m=>m.role==='user').slice(-REACTION_WINDOW).map(m=>m.id);
-      if(recentIds.indexOf(mid)<0||!conv.messages.some(m=>m.id===mid&&reactionList(m).length<MAX_REACTIONS))return;
-      valid.push({mid:mid,convId:conv.id,item:{convId:conv.id,at:Number(p.at)||Date.now(),emoji:typeof p.emoji==='string'&&p.emoji?p.emoji:REACTION_EMOJIS[0]}});
-    });
-    /* 每个会话最多保留一个批次（10 条），历史超额数据按反馈时刻保留最近的 */
-    const kept={};
-    valid.forEach(entry=>{kept[entry.convId]=(kept[entry.convId]||0)+1;});
-    Object.keys(kept).forEach(cid=>{kept[cid]=0;});
-    valid.sort((a,b)=>b.item.at-a.item.at).forEach(entry=>{
-      if(kept[entry.convId]>=REACTION_BATCH_MAX)return;
-      kept[entry.convId]++;
-      out.pendingReactions[entry.mid]=entry.item;
+      const msg=conv.messages.find(m=>m.id===mid&&m.role==='user');
+      if(!msg||reactionList(msg).length>=MAX_REACTIONS)return;
+      out.pendingReactions[mid]={convId:conv.id,at:Number(p.at)||Date.now(),emoji:typeof p.emoji==='string'&&p.emoji?p.emoji:REACTION_EMOJIS[0]};
     });
   }
   return out;
@@ -940,12 +929,12 @@ function openIncomingCall(mode){
   /* 来电 30 秒未接自动挂断；接通后的系统随机挂断仅在开关开启时触发 */
   scheduleIncomingMiss();
 }
-/* 来电周期：从上一次通话挂断起 1~5 小时内随机来电；通话中周期暂停、系统不再来电；挂断后刷新为新周期 */
+/* 来电周期：从上一次通话挂断起 1 分钟~5 小时内随机来电；通话中周期暂停、系统不再来电；挂断后刷新为新周期 */
 function scheduleIncomingCall(){
   clearTimeout(ui.callIncomingTimer);ui.callIncomingTimer=null;
   if(ui.call)return; /* 通话中不排期 */
-  /* 1~5 小时纯随机，无开关、无概率配置、无人为触发 */
-  const wait=(60+Math.floor(Math.random()*241))*60*1000;
+  /* 1 分钟~5 小时纯随机，无开关、无概率配置、无人为触发 */
+  const wait=(1+Math.floor(Math.random()*300))*60*1000;
   ui.callIncomingAt=Date.now()+wait;
   ui.callIncomingTimer=setTimeout(()=>{
     ui.callIncomingTimer=null;ui.callIncomingAt=0;
@@ -958,7 +947,7 @@ function scheduleIncomingCall(){
 function pauseIncomingCall(){
   clearTimeout(ui.callIncomingTimer);ui.callIncomingTimer=null;ui.callIncomingAt=0;
 }
-/* 通话挂断后刷新周期：从挂断时刻重新随机 1~5 小时 */
+/* 通话挂断后刷新周期：从挂断时刻重新随机 1 分钟~5 小时 */
 function refreshIncomingCall(){
   ui.callIncomingAt=0;scheduleIncomingCall();
 }
@@ -989,11 +978,16 @@ function triggerReply(force,convId){
     finishReply(!!force,conv.id);
   },delay);
 }
-// 句数只由「连句发送」决定：关闭=1句，开启=1~5句各20%；拼字不参与句数，只影响单句的来源
-// 拼字开+连句关=1句但来源随机（字卡/灵感/拼字）；拼字开+连句开=句数跟随连句且每句来源随机；连句开+拼字关=仅字卡/灵感
+// 消息条数只由「连句发送」决定：关闭=1条；开启时 1条35% / 2条35% / 3条30%，系统随机决定，每条内容都是一条独立消息，不在一条消息内拼接多张字卡
+// 拼字只影响单条消息的来源，不参与条数：拼字开+连句关=1条但来源随机；拼字开+连句开=条数同样按 35/35/30 且每条来源随机；连句开+拼字关=仅字卡/灵感
 function replyCount(){
-  return state.config.joinSentences?1+Math.floor(Math.random()*5):1;
+  if(!state.config.joinSentences)return 1;
+  const r=Math.random()*100;
+  return r<35?1:(r<70?2:3);
 }
+/* 连句发送：每条独立消息之间间隔 1~10 秒（含端点）随机，第一条立即发出 */
+const REPLY_GAP_MIN_MS=1000;
+const REPLY_GAP_MAX_MS=10000;
 function finishReply(force,convId){
   const conv=convById(convId)||activeConv();if(!conv)return;
   const active=ui.convId===conv.id;
@@ -1027,21 +1021,20 @@ function finishReply(force,convId){
     msgs.push({id:uid(),role:'other',text:text,image:image,ts:Date.now(),memberId:sender?sender.id:null,quote:i===0?quote:null,read:false});
     saveState();if(active&&!document.hidden)renderChat();notify(text||'[表情包]',sender,conv);
   };
-  if(c.joinSentences&&contents.every(x=>!x.image)){
-    sendOne({text:contents.map(x=>x.text).join(SEPS[Math.floor(Math.random()*SEPS.length)])},0);
-    stopTyping();
-  }else{
-    if(!Array.isArray(ui.replyBatch))ui.replyBatch=[];
-    ui.replyBatch.forEach(k=>clearTimeout(k));ui.replyBatch=[];
-    contents.forEach((item,i)=>{
-      const h=setTimeout(()=>{
-        ui.replyBatch=ui.replyBatch.filter(x=>x!==h);
-        sendOne(item,i);
-        if(i===contents.length-1)stopTyping();
-      },i*520);
-      ui.replyBatch.push(h);
-    });
-  }
+  /* 每一条内容都是一条独立消息依次发出；句数概率即消息条数，不在一条消息里拼接多张字卡 */
+  /* 第一条立即发出，其后每条与前一条间隔 1~10 秒（含端点）随机，逐条累加；同一批的随机间隔预先固定，避免重渲染导致间隔漂移 */
+  if(!Array.isArray(ui.replyBatch))ui.replyBatch=[];
+  ui.replyBatch.forEach(k=>clearTimeout(k));ui.replyBatch=[];
+  let at=0;
+  contents.forEach((item,i)=>{
+    if(i>0)at+=REPLY_GAP_MIN_MS+Math.floor(Math.random()*(REPLY_GAP_MAX_MS-REPLY_GAP_MIN_MS+1));
+    const h=setTimeout(()=>{
+      ui.replyBatch=ui.replyBatch.filter(x=>x!==h);
+      sendOne(item,i);
+      if(i===contents.length-1)stopTyping();
+    },at);
+    ui.replyBatch.push(h);
+  });
 }
 function fireProactive(){
   state.config.lastProactiveAt=Date.now();
@@ -1090,6 +1083,8 @@ function openSpellLibrary(){
     '<div class="modal-actions"><button class="btn primary" data-act="modal-close">完成</button></div></div>');
 }
 /* --------------------------------------------------------------- 灵感拾取 */
+/* 用户每条消息独立 15% 概率被拾取；命中后沿用原拾取逻辑（完整段落、过滤无意义片段、随机抽 1 段、内容相同不重复） */
+const INSPIRATION_RATE=15;
 // 只拾取标点或空格分隔出的完整段落；过滤纯重复/无意义片段（如 哈哈哈、呵呵呵）
 function isFillerSegment(text){
   const t=String(text||'').trim();
@@ -1104,8 +1099,9 @@ function inspirationSegments(text){
   if(!raw)return [];
   return raw.split(/[\s，。！？；、：,.!?;:~～\r\n]+/).map(s=>s.trim()).filter(s=>s&&!isFillerSegment(s));
 }
-// 完全随机抽一段，无概率开关；内容相同不重复收录
+// 每条消息 15% 概率判定；命中后完全随机抽一段，内容相同不重复收录
 function captureInspiration(text){
+  if(Math.random()*100>=INSPIRATION_RATE)return false;
   const segs=inspirationSegments(text);
   if(!segs.length)return false;
   const picked=segs[Math.floor(Math.random()*segs.length)];
@@ -1290,21 +1286,13 @@ function scheduleReaction(msgId,convId,at){
   clearTimeout(ui.reactionTimers[msgId]);
   ui.reactionTimers[msgId]=setTimeout(()=>applyReaction(msgId),Math.max(0,at-Date.now()));
 }
-function recentUserMessages(conv){
-  return convMessages(conv).filter(m=>m.role==='user').slice(-REACTION_WINDOW);
-}
-function pendingReactionForConv(convId){
-  const pending=state.pendingReactions||{};
-  return Object.keys(pending).some(mid=>pending[mid]&&pending[mid].convId===convId);
-}
 function applyReaction(msgId){
   const p=(state.pendingReactions||{})[msgId];if(!p)return;
   clearTimeout(ui.reactionTimers[msgId]);delete ui.reactionTimers[msgId];
   delete state.pendingReactions[msgId];
   const conv=convById(p.convId);
-  /* 本条反馈时重新按最新 20 条判定；目标已被挤出窗口则本条不反馈，批次其余条目继续 */
-  const inWindow=conv&&recentUserMessages(conv).some(m=>m.id===msgId);
-  const msg=inWindow&&convMessages(conv).find(m=>m.id===msgId);
+  /* 落地时消息仍存在且反应未满才反馈（消息已被删除等情况则跳过） */
+  const msg=conv&&convMessages(conv).find(m=>m.id===msgId&&m.role==='user');
   const emoji=p.emoji||REACTION_EMOJIS[Math.floor(Math.random()*REACTION_EMOJIS.length)];
   if(msg&&addReaction(msg,emoji,'system')){
     if(!state.reactionUnread)state.reactionUnread={};
@@ -1315,31 +1303,20 @@ function applyReaction(msgId){
   if(ui.convId===p.convId&&ui.screen==='chat')renderChat();
 }
 /*
-  每个会话同一时间只允许一个反馈批次：批次进行中不再重复触发；全部落地后，下一条用户消息重新判定。
-  判定命中 15% 后，在 1~10 条间等概率随机取一个数量，再从用户最新 20 条消息中洗牌随机抽取
-  该数量的可反馈消息（不足则取全部），每条各自随机 emoji 与 1~5 分钟落地时刻。
+  用户发送的每条消息独立判定：10% 概率被 emoji 反馈，命中则该条消息在 1~5 分钟后获得一个随机 emoji。
+  不设分组、不设批次上限、不互相阻塞；同一条消息仅判定一次（以消息 id 为键落地）。
 */
 function maybeSystemReaction(msgId,convId){
   const conv=convById(convId);if(!conv)return;
-  if(pendingReactionForConv(convId))return;
   if(Math.random()*100>=REACTION_RATE)return;
-  const candidates=recentUserMessages(conv).filter(m=>!hasSystemReaction(m)&&reactionList(m).length<MAX_REACTIONS);
-  if(!candidates.length)return;
-  const count=Math.min(1+Math.floor(Math.random()*REACTION_BATCH_MAX),candidates.length);
-  const pool=candidates.slice();
-  for(let i=pool.length-1;i>0;i--){
-    const j=Math.floor(Math.random()*(i+1));
-    const tmp=pool[i];pool[i]=pool[j];pool[j]=tmp;
-  }
-  const targets=pool.slice(0,count),now=Date.now();
+  const msg=convMessages(conv).find(m=>m.id===msgId&&m.role==='user');
+  if(!msg||reactionList(msg).length>=MAX_REACTIONS)return;
+  const emoji=REACTION_EMOJIS[Math.floor(Math.random()*REACTION_EMOJIS.length)];
+  const at=Date.now()+REACTION_DELAY_MIN_MS+Math.floor(Math.random()*(REACTION_DELAY_MAX_MS-REACTION_DELAY_MIN_MS+1));
   if(!state.pendingReactions)state.pendingReactions={};
-  targets.forEach(target=>{
-    const emoji=REACTION_EMOJIS[Math.floor(Math.random()*REACTION_EMOJIS.length)];
-    const at=now+REACTION_DELAY_MIN_MS+Math.floor(Math.random()*(REACTION_DELAY_MAX_MS-REACTION_DELAY_MIN_MS+1));
-    state.pendingReactions[target.id]={convId:convId,at:at,emoji:emoji};
-    scheduleReaction(target.id,convId,at);
-  });
+  state.pendingReactions[msgId]={convId:convId,at:at,emoji:emoji};
   saveState();
+  scheduleReaction(msgId,convId,at);
 }
 function reconcileReactions(){
   clearReactionTimers();
@@ -1362,7 +1339,18 @@ function highlightLocatedMessage(msgId){
   },2600);
 }
 function scrollBottom(pos){
-  const s=$('#chat-scroll');if(s)requestAnimationFrame(()=>{s.scrollTop=pos==null?s.scrollHeight:pos;});
+  const s=$('#chat-scroll');if(!s)return;
+  requestAnimationFrame(()=>{s.scrollTop=pos==null?s.scrollHeight:pos;});
+  /* 表情包/图片解码完成后会撑高内容；仅在进行贴底滚动时补一次，避免底部消息错位 */
+  if(pos==null){
+    const imgs=s.querySelectorAll('#chat-bg img');
+    Array.prototype.forEach.call(imgs,img=>{
+      if(img.complete)return;
+      img.addEventListener('load',()=>{
+        if($('#chat-scroll')===s)requestAnimationFrame(()=>{s.scrollTop=s.scrollHeight;});
+      },{once:true});
+    });
+  }
 }
 function autoGrow(t){
   if(!t)return;t.style.height='auto';t.style.height=Math.min(t.scrollHeight,110)+'px';
@@ -1670,9 +1658,9 @@ function renderSettings(){
       toggleRow('引用回复','config.quoteReply')+
       quoteRateRow()+
       toggleRow('连句发送','config.joinSentences')+
-      '<div class="join-hint">关闭时仅回复 1 句；开启后在 1–5 句内随机发送，每种句数概率 20%</div>'+
+      '<div class="join-hint">关闭时仅发送 1 条消息；开启后系统随机发送 1–3 条独立消息：1 条 35%、2 条 35%、3 条 30%</div>'+
       toggleRow('拼字发送','config.spellEnabled')+
-      '<div class="join-hint">开启后，每句从字卡、灵感拾取或系统拼字中随机抽取：连句关闭时回复 1 句，连句开启时句数跟随连句；拼字字词由系统随机选取，人为无法操控</div>'+
+      '<div class="join-hint">开启后，每条消息从字卡、灵感拾取或系统拼字中随机抽取：连句关闭时发送 1 条，连句开启时条数同样按 1 条 35%、2 条 35%、3 条 30% 随机；拼字字词由系统随机选取，人为无法操控</div>'+
       spellCountRow()+
     '</div></div>'+
     '<div class="section"><h2 class="section-title">主 动</h2><div class="panel">'+
