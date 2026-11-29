@@ -12,7 +12,7 @@ const fmtTime = ts=>{const d=new Date(ts);return String(d.getHours()).padStart(2
 const stamp = ()=>{const d=new Date();return d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')+'-'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0');};
 function getPath(o,p){return p.split('.').reduce((a,k)=>a==null?undefined:a[k],o);}
 function setPath(o,p,v){const k=p.split('.');let a=o;for(let i=0;i<k.length-1;i++)a=a[k[i]];a[k[k.length-1]]=v;}
-const STICKER_GROUP='表情包',EMOJI_GROUP='emoji',POKE_GROUP='拍一拍文案',POKE_RATE=8;
+const STICKER_GROUP='表情包',EMOJI_GROUP='emoji',POKE_GROUP='拍一拍文案',POKE_RATE=8,STICKER_REPLY_RATE=20;
 const DEFAULT_WORDS=['嗯','好','哈哈','知道了','稍等','可以','好的','收到','是的','不是','谢谢','对不起','没关系','在吗','来了','马上','明白了','辛苦了','不错','加油'];
 /* 拼字默认词库：用户可自行添加、修改、删除，数量不限。
    词库实际数据保存在 state.spellWords，此处仅为首次初始化与数据迁移的默认值。 */
@@ -695,7 +695,7 @@ function applyAppearance(){
   const c=state.config;
   const dark=c.theme==='dark'||(c.theme==='auto'&&systemPrefersDark());
   document.documentElement.dataset.theme=dark?'dark':'light';
-  /* 独立 App 标记：iOS 用 navigator.standalone，其它 PWA 用 display-mode；顶栏据此下拉并做状态栏过渡 */
+  /* 独立 App 标记：iOS 用 navigator.standalone，其它 PWA 用 display-mode；顶栏据此下拉并与系统栏同色 */
   let standalone=false;
   try{standalone=!!(navigator.standalone||(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches));}catch(e){}
   document.documentElement.classList.toggle('standalone',standalone);
@@ -897,10 +897,10 @@ function spellText(){
   }
   return parts.join(SEPS[Math.floor(Math.random()*SEPS.length)]);
 }
-/* 系统每条消息的来源：有可用表情包时，先纯随机在「表情包」与「文字类内容」间二选一（无权重、不人为操控）。
-   表情包作为一条独立消息发出，用户上传后系统与用户共用同一表情包库；表情包用尽后退回文字类，不会死循环。
-   文字类内容内部再按原有规则：拼字开启时在字卡/灵感与拼字间纯随机二选一。 */
-function pickCards(n){
+/* 系统消息来源：表情包不再逐条 50% 抽取，而是整次回复先按 STICKER_REPLY_RATE（20%）判定命中；
+   命中时只发 1 张表情包作为独立消息，其余仍按文字类规则抽取。连句三档 20/45/35 × 20% = 4%/9%/7%。
+   textOnly=true 时本批只产文字类内容；没有任何文字来源时由 pickReplyContents 走原兜底，不在这里强行禁用表情包。 */
+function pickCards(n,textOnly){
   const pool=cardPool();        // 用户字卡 + 灵感拾取（已排除表情包）
   const stickers=stickerPool(); // 系统回复用的表情包池（遵守分组屏蔽）
   const spell=!!state.config.spellEnabled;
@@ -908,8 +908,8 @@ function pickCards(n){
   const used=new Set(),usedSticker=new Set(),out=[];
   while(out.length<n){
     const stickerLeft=stickers.length-usedSticker.size;
-    /* 表情包与文字类各占一半机会：两侧都可用时纯随机二选一；只有一侧可用时走该侧 */
-    const canSticker=stickerLeft>0;
+    /* textOnly 下不选表情包；未指定时保留原「两侧都可用各半、只有一侧走该侧」的兜底行为 */
+    const canSticker=stickerLeft>0&&!textOnly;
     const canText=pool.length>0||spell;
     let useSticker;
     if(canSticker&&canText)useSticker=Math.random()<0.5;
@@ -953,6 +953,22 @@ function stickerCards(){
 function stickerPool(){
   const blocked=new Set(state.groups.filter(g=>g.blocked).map(g=>g.name));
   return state.cards.filter(c=>c.group===STICKER_GROUP&&c.image&&!c.blocked&&!blocked.has(c.group));
+}
+/* 随机取一张可用表情包，作为一条独立消息；无可用表情包返回 null */
+function pickSticker(){
+  const list=stickerPool();
+  if(!list.length)return null;
+  const c=list[Math.floor(Math.random()*list.length)];
+  return {text:c.text||'表情包',image:c.image||null};
+}
+/* 整次回复的内容组合：命中表情包时只取 1 张，其余走纯文字；没有任何文字来源时维持原兜底（全部走表情包） */
+function pickReplyContents(n,stickerHit){
+  const canText=cardPool().length>0||!!state.config.spellEnabled;
+  if(!canText)return pickCards(n);
+  if(!stickerHit)return pickCards(n,true);
+  const first=pickSticker();
+  if(!first)return pickCards(n,true);
+  return [first].concat(pickCards(n-1,true));
 }
 function openStickerPicker(){
   const list=stickerCards();
@@ -1049,7 +1065,7 @@ function ensureNotifyPermission(){
 function registerSW(){
   if(!('serviceWorker' in navigator))return Promise.resolve(null);
   if(swReg)return Promise.resolve(swReg);
-  return navigator.serviceWorker.register('./sw.js?v=73',{scope:'./'})
+  return navigator.serviceWorker.register('./sw.js?v=76',{scope:'./'})
     .then(reg=>{swReg=reg;syncSWConfig();syncPeriodic();return reg;})
     .catch(()=>null);
 }
@@ -1375,7 +1391,10 @@ function finishReply(force,convId){
     /* 拍一拍只是额外一条，不占用本次回复：后面继续按 replyCount 发文字，最后一条落地时统一 stopTyping */
   }
   const count=replyCount();
-  const contents=pickCards(count);
+  /* 表情包整体回复率 20%：先定条数（20/45/35），再按 20% 判定是否命中；
+     命中时只发 1 张表情包，故三档的无条件概率分别为 4% / 9% / 7%，合计 20%。 */
+  const stickerHit=stickerPool().length>0&&Math.random()*100<STICKER_REPLY_RATE;
+  const contents=pickReplyContents(count,stickerHit);
   let quote=null,quoteId=null;
   if(c.quoteReply&&Math.random()*100<Number(c.quoteRate||0)){
     const users=msgs.filter(m=>m.role==='user').slice(-10);
@@ -1851,7 +1870,7 @@ function buildScreens(){
   updateLetterBadge();updateConvTabBadge();
 }
 function topbar(title,extra){
-  return '<header class="topbar"><button class="icon-btn" data-act="back">'+ic('back',22)+'</button><div class="top-title">'+esc(title)+'</div><div class="top-actions">'+(extra||'')+'</div></header>';
+  return '<header class="topbar"><button class="icon-btn" data-act="back">'+ic('back',22)+'</button><div class="top-title"><span>'+esc(title)+'</span></div><div class="top-actions">'+(extra||'')+'</div></header>';
 }
 function avatarHTML(src,name,color,size,attr){
   const a=attr||'';
@@ -1875,7 +1894,7 @@ function renderConversations(){
     '</button>';
   }).join('');
   $('#screen-conversations').innerHTML=
-    '<header class="topbar"><div class="top-title">对话</div><div class="top-actions"><button class="icon-btn" data-act="contacts-manage" aria-label="联系人">'+ic('gear',20)+'</button></div></header>'+
+    '<header class="topbar"><div class="top-title"><span>对话</span></div><div class="top-actions"><button class="icon-btn" data-act="contacts-manage" aria-label="联系人">'+ic('gear',20)+'</button></div></header>'+
     '<div class="scroll-area"><div class="contact-list">'+rows+'</div></div>';
 }
 function readStatusHTML(m,c){
@@ -2125,7 +2144,7 @@ function renderCalendar(){
   const selfLeft=Math.max(0,DIARY_SELF_LIMIT-selfEntries.length),otherLeft=Math.max(0,day.quota-otherEntries.length);
   $('#screen-calendar').innerHTML=
     '<header class="topbar"><button class="icon-btn" data-act="cal-prev-month" aria-label="上个月">'+ic('back',20)+'</button>'+
-      '<div class="top-title">'+y+'年'+m+'月</div>'+
+      '<div class="top-title"><span>'+y+'年'+m+'月</span></div>'+
       '<div class="top-actions"><button class="icon-btn" data-act="cal-today" aria-label="回到今天">'+ic('reset',18)+'</button><button class="icon-btn" data-act="cal-next-month" aria-label="下个月">'+ic('chevron',20)+'</button></div>'+
     '</header>'+
     '<div class="cal-scroll">'+
@@ -2260,7 +2279,7 @@ function renderSettings(){
       toggleRow('引用回复','config.quoteReply')+
       quoteRateRow()+
       toggleRow('连句发送','config.joinSentences')+
-      '<div class="join-hint">关闭时仅发送 1 条消息；开启后系统随机发送 1–3 条独立消息：1 条 20%、2 条 45%、3 条 35%</div>'+
+      '<div class="join-hint">关闭时仅发送 1 条消息；开启后系统随机发送 1–3 条独立消息：1 条 20%、2 条 45%、3 条 35%；表情包作为独立消息整体概率 20%（三档内分别 4% / 9% / 7%），命中时只发 1 张</div>'+
       toggleRow('拼字发送','config.spellEnabled')+
       '<div class="join-hint">开启后，每条消息从字卡、灵感拾取或系统拼字中随机抽取：连句关闭时发送 1 条，连句开启时条数同样按 1 条 20%、2 条 45%、3 条 35% 随机；拼字字词由系统随机选取，人为无法操控</div>'+
       spellCountRow()+

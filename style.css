@@ -153,14 +153,23 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
   padding:env(safe-area-inset-top) 14px 0;border-bottom:1px solid var(--line);background:var(--bg);
   position:relative;z-index:3;
 }
-/* 独立 App：顶栏整体下拉 12px 避开 iOS 状态栏下方的模糊边界；顶部做状态栏灰→页面白的过渡，标题落在纯白区。普通浏览器保持原样 */
+/* 独立 App：顶栏整体下拉 12px 避开 iOS 状态栏下方的模糊边界；整条顶栏与页面/系统栏同色（浅色为纯白，暗色随主题），不再做灰白渐变。普通浏览器保持原样 */
 :root.standalone .topbar{
   height:calc(70px + env(safe-area-inset-top));min-height:calc(70px + env(safe-area-inset-top));
   padding-top:calc(12px + env(safe-area-inset-top));
-  background:linear-gradient(to bottom,var(--outer) 0,var(--bg) 12px);
+  background:var(--bg);
 }
-.top-title{flex:1;text-align:center;font-size:16px;letter-spacing:.14em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.top-actions{display:flex;align-items:center;gap:2px;min-width:34px;justify-content:flex-end}
+/* 标题相对整个顶栏水平居中，不受左侧返回按钮 / 右侧按钮数量差异影响 */
+.top-title{
+  position:absolute;left:50%;transform:translateX(-50%);
+  top:env(safe-area-inset-top);bottom:0;
+  display:flex;align-items:center;justify-content:center;
+  max-width:calc(100% - 160px);pointer-events:none;
+  font-size:16px;letter-spacing:.14em;
+}
+.top-title>span{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:root.standalone .top-title{top:calc(12px + env(safe-area-inset-top))}
+.top-actions{display:flex;align-items:center;gap:2px;min-width:34px;justify-content:flex-end;margin-left:auto}
 .icon-btn{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:var(--text);transition:background .18s}
 .icon-btn:active{background:var(--surface-2)}
 .icon-btn.danger{color:#b45c5c}
