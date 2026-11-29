@@ -248,6 +248,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
   background-size:cover;background-position:center;background-repeat:no-repeat;
   -webkit-overflow-scrolling:touch;
 }
+/* 背景图挂在滚动容器上（见 applyAppearance），消息滚动时背景保持固定；暗色模式的压暗层作为背景第一层叠加，不随内容滚动也不影响消息 */
 .chat-canvas{min-height:100%;padding:22px 14px 26px;display:flex;flex-direction:column;gap:16px}
 /* 贴底用首条消息的 margin-top:auto：内容少时靠底部，内容超出时自动归零，避免 flex-end 把顶部消息推到不可滚动的区域 */
 .chat-canvas>*:first-child{margin-top:auto}
@@ -787,6 +788,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .call-center .avatar{width:96px!important;height:96px!important;border:1px solid rgba(255,255,255,.2)}
 .call-peer{font-size:21px;letter-spacing:.12em;margin-top:8px}
 .call-time{font-size:14px;letter-spacing:.2em;color:#b8b8b4;font-variant-numeric:tabular-nums}
+.call-time.waiting{font-size:13px;letter-spacing:.06em;font-variant-numeric:normal}
 .call-note{font-size:10px;color:#767672;letter-spacing:.04em;margin-top:10px;max-width:220px;line-height:1.6}
 .call-actions{display:flex;align-items:center;justify-content:center;gap:26px}
 .call-action-spacer{width:44px}
@@ -830,6 +832,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
   width:100%;height:100%;object-fit:cover;border-radius:50%;
 }
 .call-mini-time{font-variant-numeric:tabular-nums;white-space:nowrap;min-width:0}
+.call-mini-time.waiting{font-size:10px;letter-spacing:0;font-variant-numeric:normal}
 .call-mini-grip{color:var(--muted);line-height:0;display:grid;place-items:center;padding:3px;flex:none}
 .call-mini.vertical .call-mini-grip{margin-top:auto}
 .call-mini-grip svg{width:16px;height:16px}
