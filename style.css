@@ -68,6 +68,8 @@ svg{display:block;flex:none}
   color:#1a1a1a;transition:opacity .7s cubic-bezier(.4,0,.2,1);
 }
 .splash.hide{opacity:0;pointer-events:none}
+/* 主题切换重建：开屏在进入解析阶段就被隐藏，避免出现"重新启动"观感 */
+.restore-mode .splash{display:none}
 .splash-art{width:min(58vw,220px);height:auto;overflow:visible}
 .halo{transform-origin:120px 120px;animation:breathe 3.4s ease-in-out infinite}
 .halo-b{animation:spin 26s linear infinite;transform-origin:120px 120px}
@@ -170,6 +172,10 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .top-title>span{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 字卡库：标题移到返回键右侧，避免与右侧五个操作图标拥挤 */
 .top-title.left{left:54px;transform:none;justify-content:flex-start;max-width:calc(100% - 250px)}
+/* 聊天顶栏左侧的问卷提醒槽位：标题仍相对整栏居中，仅收窄可用宽度避免与提醒重叠 */
+.top-lead{display:flex;align-items:center;gap:2px;flex:none}
+.top-lead .quiz-locate{height:29px;padding:0 8px;font-size:9px}
+.topbar.with-lead .top-title{max-width:calc(100% - 260px)}
 :root.standalone .top-title{top:calc(12px + env(safe-area-inset-top))}
 .top-actions{display:flex;align-items:center;gap:2px;min-width:34px;justify-content:flex-end;margin-left:auto}
 .icon-btn{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:var(--text);transition:background .18s}
@@ -296,6 +302,9 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 }
 .quote-jump{flex:none;display:grid;place-items:center;opacity:.45;margin-left:auto}
 .quote-jump svg{width:11px;height:11px}
+/* 引用表情包/图片：小号缩略图代替 "[表情包]" 文字 */
+.quote .quote-thumb{width:20px;height:20px;flex:none;object-fit:contain;border-radius:3px;background:var(--surface)}
+.quote-compose .quote-thumb{width:22px;height:22px;flex:none;object-fit:contain;border-radius:4px;background:var(--surface)}
 .msg.mine .quote{border-left:0;border-right:2px solid var(--accent);border-radius:8px 2px 2px 8px}
 /* 点击引用定位到原文后的短暂高亮，2.6 秒后随 peek 一起清除 */
 .msg.located .bubble-wrap>.bubble,
@@ -514,6 +523,8 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 16px) 50%,calc(100% - 11px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-right:30px}
 .chip-row{display:flex;gap:7px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
 .chip-row::-webkit-scrollbar{display:none}
+/* 拍一拍文案模块：提示「对方」占位符会在使用时替换为系统或用户角色名 */
+.poke-hint{font-size:11px;line-height:1.6;color:var(--muted)}
 .chip{
   white-space:nowrap;padding:6px 13px;border-radius:16px;border:1px solid var(--line);
   background:var(--surface);font-size:11px;color:var(--muted);
@@ -625,6 +636,9 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .switch i:after{content:"";position:absolute;width:18px;height:18px;top:3px;left:3px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:transform .2s}
 .switch input:checked+i{background:var(--accent)}
 .switch input:checked+i:after{transform:translateX(18px)}
+/* 设置页测试入口：方框内显示「测试」，点击触发一次测试，不持久化状态 */
+.test-box{flex:none;min-width:44px;height:24px;padding:0 9px;border:1px solid var(--line-strong);border-radius:7px;background:transparent;color:var(--text);font-size:11px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.test-box:active{background:var(--surface-2)}
 .slider-row{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-bottom:1px solid var(--line)}
 .slider-row:last-child{border-bottom:0}
 .slider-head{display:flex;justify-content:space-between;font-size:13px}
@@ -783,7 +797,8 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .quiz-mark{width:15px;flex:none;display:grid;place-items:center;color:var(--muted);font-size:13px}
 .quiz-opt.chosen .quiz-mark{color:var(--text)}
 .quiz-mark svg{width:13px;height:13px}
-.quiz-status{margin-top:9px;font-size:10px;color:var(--muted)}
+.quiz-status{margin-top:9px;font-size:10px;color:var(--muted);display:flex;align-items:center;justify-content:space-between;gap:8px}
+.quiz-status .quiz-time{flex:none;letter-spacing:.04em;color:var(--text);opacity:.75}
 .quiz-locate{display:flex;align-items:center;gap:5px;height:31px;padding:0 10px;border-radius:16px;border:1px solid var(--line);background:var(--text);color:var(--bg);font-size:10px;letter-spacing:.04em;animation:quizPulse 1.4s ease-in-out infinite}
 .quiz-locate svg{width:14px;height:14px}
 @keyframes quizPulse{0%,100%{box-shadow:0 0 0 0 rgba(0,0,0,.16)}50%{box-shadow:0 0 0 5px rgba(0,0,0,0)}}
