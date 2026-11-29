@@ -1025,7 +1025,7 @@ function ensureNotifyPermission(){
 function registerSW(){
   if(!('serviceWorker' in navigator))return Promise.resolve(null);
   if(swReg)return Promise.resolve(swReg);
-  return navigator.serviceWorker.register('./sw.js?v=53',{scope:'./'})
+  return navigator.serviceWorker.register('./sw.js?v=55',{scope:'./'})
     .then(reg=>{swReg=reg;syncSWConfig();syncPeriodic();return reg;})
     .catch(()=>null);
 }
@@ -2086,7 +2086,6 @@ function renderCalendar(){
         '<div class="diary-zone">'+
           '<div class="diary-zone-head"><span class="diary-zone-title self">'+esc(selfName)+'的小记</span><span class="diary-left">今日 '+selfEntries.length+'/'+DIARY_SELF_LIMIT+' 次'+(selfLeft?' · 还可更换 '+selfLeft+' 次':'')+'</span></div>'+
           (selfEntries.length?selfEntries.map(e=>entryHTML(e,'self')).join(''):'<div class="diary-empty">还没有记录，点「记录心情」写下今天</div>')+
-          '<button class="diary-add" data-act="cal-write" data-key="'+sel+'">'+ic('plus',13)+'添加心情 / 小记</button>'+
         '</div>'+
         '<div class="diary-zone">'+
           '<div class="diary-zone-head"><span class="diary-zone-title other">'+esc(otherName)+'的小记</span><span class="diary-left">今日 '+otherEntries.length+'/'+DIARY_CHANGE_MAX+' 次</span></div>'+
@@ -2721,7 +2720,8 @@ const ACTIONS={
   'cal-today':()=>{
     const n=new Date();ui.calYear=n.getFullYear();ui.calMonth=n.getMonth()+1;ui.calDay=todayKey();renderCalendar();
   },
-  'cal-day':t=>{ui.calDay=t.dataset.key;ui.diaryEmoji=null;ui.diaryStatus=null;ui.diaryText='';renderCalendar();openDiaryModal(ui.calDay);},
+  /* 点击日期只切换选中的日期并刷新下方小记，不再弹出记录心情弹窗；记录入口保留在「记录心情」按钮 */
+  'cal-day':t=>{ui.calDay=t.dataset.key;ui.diaryEmoji=null;ui.diaryStatus=null;ui.diaryText='';renderCalendar();},
   'cal-write':t=>{if(t.dataset.key!==ui.calDay){ui.diaryEmoji=null;ui.diaryStatus=null;ui.diaryText='';ui.calDay=t.dataset.key;}openDiaryModal(ui.calDay);},
   'diary-emoji':t=>{captureDiaryText();ui.diaryEmoji=t.dataset.emoji;openDiaryModal(ui.calDay);},
   'diary-status':t=>{captureDiaryText();ui.diaryStatus=(ui.diaryStatus===t.dataset.status?null:t.dataset.status);openDiaryModal(ui.calDay);},
