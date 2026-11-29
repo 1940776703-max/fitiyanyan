@@ -875,12 +875,17 @@ function randomMember(conv){
   return ms.length?ms[Math.floor(Math.random()*ms.length)]:null;
 }
 /* 文字类抽取池：字卡（含用户自定义分组与 emoji 文字卡）+ 灵感拾取。
-   表情包单独成池（stickerCards），与文字类并列作为系统回复的独立来源，不再混入此处被稀释。 */
-function cardPool(){
+   表情包单独成池（stickerCards），与文字类并列作为系统回复的独立来源，不再混入此处被稀释。
+   cardPoolParts 保留两类边界，供 30%/30%/30%/10% 分类抽取使用；cardPool 仍是合并后的文字池。 */
+function cardPoolParts(){
   const blocked=new Set(state.groups.filter(g=>g.blocked).map(g=>g.name));
-  const base=state.cards.filter(c=>!c.blocked&&c.group!==POKE_GROUP&&c.group!==STICKER_GROUP&&!blocked.has(c.group)&&(!c.image||c.text));
+  const cards=state.cards.filter(c=>!c.blocked&&c.group!==POKE_GROUP&&c.group!==STICKER_GROUP&&!blocked.has(c.group)&&(!c.image||c.text));
   const insp=(state.inspiration||[]).filter(c=>c&&String(c.text||'').trim()).map(c=>({text:String(c.text),image:null}));
-  return base.concat(insp);
+  return {cards:cards,insp:insp};
+}
+function cardPool(){
+  const parts=cardPoolParts();
+  return parts.cards.concat(parts.insp);
 }
 // 拼字：按用户选择的 2-3 / 3-4 随机决定字词个数，再从用户可编辑词库中完全随机不重复抽取，无任何概率权重
 function spellText(){
@@ -899,13 +904,29 @@ function spellText(){
 }
 /* 系统消息来源：表情包不再逐条 50% 抽取，而是整次回复先按 STICKER_REPLY_RATE（20%）判定命中；
    命中时只发 1 张表情包作为独立消息，其余仍按文字类规则抽取。连句三档 20/45/35 × 20% = 4%/9%/7%。
+   文字类在「拼字开启且字卡/灵感池还有未用条目」时按 字卡30% / 灵感30% / 拼字30% / 完全随机10% 抽取：
+   完全随机 = 未用字卡、灵感条目与一条拼字结果按条目等概率抽；某类为空时该 30% 并入这个 10% 分支。
+   拼字关闭仍按字卡+灵感合并池条数占比抽；池耗尽后拼字开启则 100% 转拼字。
    textOnly=true 时本批只产文字类内容；没有任何文字来源时由 pickReplyContents 走原兜底，不在这里强行禁用表情包。 */
 function pickCards(n,textOnly){
-  const pool=cardPool();        // 用户字卡 + 灵感拾取（已排除表情包）
-  const stickers=stickerPool(); // 系统回复用的表情包池（遵守分组屏蔽）
+  const parts=cardPoolParts();
+  const pool=parts.cards.concat(parts.insp); // 用户字卡 + 灵感拾取（已排除表情包）
+  const cardEnd=parts.cards.length;          // 字卡/灵感的边界
+  const stickers=stickerPool();             // 系统回复用的表情包池（遵守分组屏蔽）
   const spell=!!state.config.spellEnabled;
   if(!pool.length&&!stickers.length&&!spell)return[{text:'…',image:null}];
   const used=new Set(),usedSticker=new Set(),out=[];
+  const leftIn=(start,end)=>{const a=[];for(let i=start;i<end;i++)if(!used.has(i))a.push(i);return a;};
+  const takeIndex=i=>{used.add(i);const p=pool[i];out.push({text:p.text,image:p.image||null});};
+  const takeSpell=()=>out.push({text:spellText(),image:null});
+  /* 完全随机：未用字卡/灵感条目与一条拼字结果按条目等概率 */
+  const takeRandom=()=>{
+    const left=[];for(let i=0;i<pool.length;i++)if(!used.has(i))left.push(i);
+    const total=left.length+(spell?1:0);
+    if(!total){out.push({text:'…',image:null});return;}
+    const k=Math.floor(Math.random()*total);
+    if(k<left.length)takeIndex(left[k]);else takeSpell();
+  };
   while(out.length<n){
     const stickerLeft=stickers.length-usedSticker.size;
     /* textOnly 下不选表情包；未指定时保留原「两侧都可用各半、只有一侧走该侧」的兜底行为 */
@@ -920,17 +941,32 @@ function pickCards(n,textOnly){
       const i=left[Math.floor(Math.random()*left.length)];
       usedSticker.add(i);out.push({text:stickers[i].text||'表情包',image:stickers[i].image||null});continue;
     }
-    /* 文字类：拼字开启时与字卡/灵感纯随机二选一，无概率权重；字卡用尽自动转拼字 */
-    const useSpell=spell&&(!pool.length||used.size>=pool.length||Math.random()<0.5);
-    if(useSpell){out.push({text:spellText(),image:null});continue;}
-    /* 拼字关闭且字卡不足时允许复用，避免 while 循环因凑不满 n 而死循环卡死页面 */
+    /* 拼字开启且池内仍有未用条目：字卡 30% / 灵感 30% / 拼字 30% / 完全随机 10% */
+    if(spell&&pool.length&&used.size<pool.length){
+      const r=Math.random()*100;
+      if(r<30){
+        const left=leftIn(0,cardEnd);
+        if(left.length)takeIndex(left[Math.floor(Math.random()*left.length)]);else takeRandom();
+      }else if(r<60){
+        const left=leftIn(cardEnd,pool.length);
+        if(left.length)takeIndex(left[Math.floor(Math.random()*left.length)]);else takeRandom();
+      }else if(r<90){
+        takeSpell();
+      }else{
+        takeRandom();
+      }
+      continue;
+    }
+    /* 拼字关闭：字卡+灵感合并池按条数占比抽，用尽后允许复用，避免 while 死循环 */
+    const useSpell=spell&&(!pool.length||used.size>=pool.length);
+    if(useSpell){takeSpell();continue;}
     if(!pool.length||used.size>=pool.length){
       const pick=pool[Math.floor(Math.random()*pool.length)]||{text:'…',image:null};
       out.push({text:pick.text,image:pick.image||null});continue;
     }
     const i=Math.floor(Math.random()*pool.length);
     if(used.has(i))continue;
-    used.add(i);out.push({text:pool[i].text,image:pool[i].image||null});
+    takeIndex(i);
   }
   return out;
 }
@@ -1057,6 +1093,7 @@ function reconcileDiary(){
 }
 /* --------------------------------------------------------- notifications */
 let swReg=null;
+let deferredInstallPrompt=null;
 function ensureNotifyPermission(){
   if(!('Notification' in window))return Promise.resolve(false);
   if(Notification.permission==='granted')return Promise.resolve(true);
@@ -1065,10 +1102,38 @@ function ensureNotifyPermission(){
 function registerSW(){
   if(!('serviceWorker' in navigator))return Promise.resolve(null);
   if(swReg)return Promise.resolve(swReg);
-  return navigator.serviceWorker.register('./sw.js?v=76',{scope:'./'})
+  return navigator.serviceWorker.register('./sw.js?v=79',{scope:'./'})
     .then(reg=>{swReg=reg;syncSWConfig();syncPeriodic();return reg;})
     .catch(()=>null);
 }
+/* 安装到桌面：保留 Chrome 的 beforeinstallprompt，未触发时按平台给出手动步骤 */
+function isStandaloneApp(){
+  try{return !!(navigator.standalone||(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches));}catch(e){return false;}
+}
+function installGuideText(){
+  const ua=navigator.userAgent||'';
+  if(/iPad|iPhone|iPod/.test(ua))return '在 Safari 中打开本页，点底部「分享」→「添加到主屏幕」。';
+  if(/Android/i.test(ua))return '请在 Chrome 中打开本页，先点一下页面并停留 30 秒以上，再点右上角 ⋮ →「安装应用」或「添加到主屏幕」。';
+  return '请在系统浏览器（Chrome / Edge）中打开本页，再从浏览器菜单选择「安装应用」或「添加到主屏幕」。';
+}
+function showInstallGuide(){
+  showModal('<div class="modal-card"><h3>安装到桌面</h3><p>'+esc(installGuideText())+'</p>'+
+    '<div class="modal-actions"><button class="btn primary" data-act="modal-close">知道了</button></div></div>');
+}
+async function installApp(){
+  if(isStandaloneApp()){toast('已经是桌面应用');return;}
+  if(!deferredInstallPrompt){showInstallGuide();return;}
+  try{
+    await deferredInstallPrompt.prompt();
+    const choice=await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt=null;
+    toast(choice&&choice.outcome==='accepted'?'正在添加到桌面':'已取消安装');
+  }catch(e){
+    deferredInstallPrompt=null;showInstallGuide();
+  }
+}
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstallPrompt=e;});
+window.addEventListener('appinstalled',()=>{deferredInstallPrompt=null;});
 function syncSWConfig(){
   if(!('serviceWorker' in navigator))return;
   const msg={type:'config',notify:!!state.config.notify,keepAlive:!!state.config.keepAlive,proactiveMin:Number(state.config.proactiveMin)||0,lastProactiveAt:Number(state.config.lastProactiveAt)||0};
@@ -1364,7 +1429,7 @@ function triggerReply(force,convId){
   },delay);
 }
 // 消息条数只由「连句发送」决定：关闭=1条；开启时 1条20% / 2条45% / 3条35%，系统随机决定，每条内容都是一条独立消息，不在一条消息内拼接多张字卡
-// 拼字只影响单条消息的来源，不参与条数：拼字开+连句关=1条但来源随机；拼字开+连句开=条数同样按 20/45/35 且每条来源随机；连句开+拼字关=仅字卡/灵感
+// 拼字只影响单条消息的来源，不参与条数：拼字开+连句关=1条，来源按字卡30%/灵感30%/拼字30%/完全随机10%；拼字开+连句开=条数同样按 20/45/35；连句开+拼字关=仅字卡/灵感
 function replyCount(){
   if(!state.config.joinSentences)return 1;
   const r=Math.random()*100;
@@ -1869,8 +1934,8 @@ function buildScreens(){
   $('.device').insertAdjacentHTML('beforeend','<nav class="tabbar" id="tabbar">'+TABS.map(t=>'<button class="tab" data-act="nav" data-screen="'+t[0]+'">'+tabIcon(t)+'<span>'+t[1]+'</span></button>').join('')+'</nav>');
   updateLetterBadge();updateConvTabBadge();
 }
-function topbar(title,extra){
-  return '<header class="topbar"><button class="icon-btn" data-act="back">'+ic('back',22)+'</button><div class="top-title"><span>'+esc(title)+'</span></div><div class="top-actions">'+(extra||'')+'</div></header>';
+function topbar(title,extra,titleClass){
+  return '<header class="topbar"><button class="icon-btn" data-act="back">'+ic('back',22)+'</button><div class="top-title'+(titleClass?' '+titleClass:'')+'"><span>'+esc(title)+'</span></div><div class="top-actions">'+(extra||'')+'</div></header>';
 }
 function avatarHTML(src,name,color,size,attr){
   const a=attr||'';
@@ -2067,7 +2132,7 @@ function renderCards(){
     textGroups.map(g=>'<option value="'+esc(g.name)+'" '+(ui.cardGroup===g.name?'selected':'')+'>'+esc(g.name)+'</option>').join('');
   const inspCount=(state.inspiration||[]).length;
   $('#screen-cards').innerHTML=
-    topbar('字卡库','<button class="icon-btn spell-btn" data-act="spell-open" aria-label="拼字字库">'+ic('lock',20)+'</button><button class="icon-btn bulb-btn" data-act="inspiration-open" aria-label="灵感拾取">'+ic('bulb',20)+(inspCount?'<span class="bulb-badge">'+(inspCount>99?'99+':inspCount)+'</span>':'')+'</button><button class="icon-btn" data-act="card-group-manage" aria-label="分组管理">'+ic('layers',20)+'</button><button class="icon-btn" data-act="card-add">'+ic('plus',21)+'</button><button class="icon-btn" data-act="card-menu">'+ic('folder',20)+'</button>')+
+    topbar('字卡库','<button class="icon-btn spell-btn" data-act="spell-open" aria-label="拼字字库">'+ic('lock',20)+'</button><button class="icon-btn bulb-btn" data-act="inspiration-open" aria-label="灵感拾取">'+ic('bulb',20)+(inspCount?'<span class="bulb-badge">'+(inspCount>99?'99+':inspCount)+'</span>':'')+'</button><button class="icon-btn" data-act="card-group-manage" aria-label="分组管理">'+ic('layers',20)+'</button><button class="icon-btn" data-act="card-add">'+ic('plus',21)+'</button><button class="icon-btn" data-act="card-menu">'+ic('folder',20)+'</button>','left')+
     '<div class="subbar"><div class="search-wrap">'+ic('search',16)+'<input class="search-input" data-role="card-search" value="'+esc(ui.query)+'"></div>'+
       '<div class="chip-row">'+chips.map(g=>'<button class="chip '+(ui.filter===g?'active':'')+'" data-act="card-filter" data-name="'+esc(g)+'">'+esc(g)+'</button>').join('')+'</div>'+
       (showGroup?'<div class="sort-line"><select class="select" data-role="card-group-sel">'+groupOpts+'</select></div>':'')+
@@ -2269,6 +2334,10 @@ function renderSettings(){
   const c=state.config;
   const seg=[['auto','跟随系统'],['light','浅色'],['dark','深色']].map(v=>'<button class="seg-item '+(c.theme===v[0]?'active':'')+'" data-act="theme-set" data-val="'+v[0]+'">'+v[1]+'</button>').join('');
   $('#screen-settings').innerHTML=topbar('设置')+'<div class="scroll-area">'+
+    '<div class="section"><h2 class="section-title">桌 面</h2><div class="panel">'+
+      '<div class="row"><span>安装到桌面</span><span class="bg-actions"><button class="mini-btn primary" data-act="install-app">'+ic('download',14)+'安装</button></span></div>'+
+      '<div class="join-hint">Android Chrome 点右上角 ⋮ →「安装应用」；iPhone 用 Safari 分享 →「添加到主屏幕」。也可点上方按钮一键安装</div>'+
+    '</div></div>'+
     '<div class="section"><h2 class="section-title">回 复</h2><div class="panel">'+
       delayRangeRow('回复等待最短时间','config.delayMin','config.delayMinUnit')+
       delayRangeRow('回复等待最长时间','config.delayMax','config.delayMaxUnit')+
@@ -2281,7 +2350,7 @@ function renderSettings(){
       toggleRow('连句发送','config.joinSentences')+
       '<div class="join-hint">关闭时仅发送 1 条消息；开启后系统随机发送 1–3 条独立消息：1 条 20%、2 条 45%、3 条 35%；表情包作为独立消息整体概率 20%（三档内分别 4% / 9% / 7%），命中时只发 1 张</div>'+
       toggleRow('拼字发送','config.spellEnabled')+
-      '<div class="join-hint">开启后，每条消息从字卡、灵感拾取或系统拼字中随机抽取：连句关闭时发送 1 条，连句开启时条数同样按 1 条 20%、2 条 45%、3 条 35% 随机；拼字字词由系统随机选取，人为无法操控</div>'+
+      '<div class="join-hint">开启后，每条消息按字卡 30%、灵感拾取 30%、拼字 30%、完全随机 10% 抽取（完全随机从所有可用内容中按条目等概率抽）；连句关闭时发送 1 条，连句开启时条数同样按 1 条 20%、2 条 45%、3 条 35% 随机；拼字字词由系统随机选取，人为无法操控</div>'+
       spellCountRow()+
     '</div></div>'+
     '<div class="section"><h2 class="section-title">主 动</h2><div class="panel">'+
@@ -2749,6 +2818,7 @@ function doImportCardsJSON(file){
   }).catch(()=>toast('读取失败'));
 }
 const ACTIONS={
+  'install-app':()=>{installApp();},
   'back':()=>{
     if(ui.screen==='letters'&&ui.letterView!=='list'){ui.letterView='list';ui.letterActiveId=null;ui.letterQuoteExpanded=false;renderLetters();return;}
     go(ui.screen==='chat'?(ui.chatFrom||'conversations'):(ui.screen==='inspiration'?'cards':'conversations'));

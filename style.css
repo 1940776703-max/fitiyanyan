@@ -168,6 +168,8 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
   font-size:16px;letter-spacing:.14em;
 }
 .top-title>span{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 字卡库：标题移到返回键右侧，避免与右侧五个操作图标拥挤 */
+.top-title.left{left:54px;transform:none;justify-content:flex-start;max-width:calc(100% - 250px)}
 :root.standalone .top-title{top:calc(12px + env(safe-area-inset-top))}
 .top-actions{display:flex;align-items:center;gap:2px;min-width:34px;justify-content:flex-end;margin-left:auto}
 .icon-btn{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:var(--text);transition:background .18s}
