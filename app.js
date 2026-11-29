@@ -691,6 +691,52 @@ function cardsTXT(){
 function systemPrefersDark(){
   try{return window.matchMedia('(prefers-color-scheme: dark)').matches;}catch(e){return false;}
 }
+/* 导航现场快照：Android 把 PWA 作为独立应用安装后，切换系统深浅模式会触发 uiMode 配置变更，
+   系统重建 Activity 导致页面整页重载（网页端无法阻止）。这里把当前页面/会话/滚动位置与
+   当时的系统主题一起记到 localStorage；下次启动若发现系统主题与快照不一致，即判定为
+   「主题切换引起的重建」，恢复原现场并跳过开屏动画，做到无感。 */
+const NAV_KEY='duihua.nav';
+let navScrollTimer=null;
+function readNav(){
+  try{const s=localStorage.getItem(NAV_KEY);if(!s)return null;const o=JSON.parse(s);return o&&typeof o==='object'?o:null;}catch(e){return null;}
+}
+function saveNav(patch){
+  try{
+    const cur=readNav()||{};
+    const sc=$('#chat-scroll');
+    const data={
+      screen:ui.screen||cur.screen||'conversations',
+      convId:ui.convId||cur.convId||null,
+      scroll:typeof (patch&&patch.scroll)==='number'?patch.scroll:(sc?sc.scrollTop:(typeof cur.scroll==='number'?cur.scroll:0)),
+      sysDark:systemPrefersDark(),
+      ts:Date.now()
+    };
+    if(patch)Object.keys(patch).forEach(k=>{if(k!=='scroll')data[k]=patch[k];});
+    localStorage.setItem(NAV_KEY,JSON.stringify(data));
+  }catch(e){}
+}
+/* theme-color：HTML 里预置 light/dark 两条带 media 的静态 meta，交给浏览器按系统偏好原生
+   切换状态栏颜色（运行期 JS 改单条 content 在 Android 上不可靠）。仅当处于开屏阶段或用户
+   手动指定浅色/深色时，才在 head 最前面插一条无 media 的覆盖 meta 接管。 */
+let themeOverrideMeta=null;
+function syncThemeColor(dark,splashVisible,mode){
+  const head=document.head;
+  if(!head)return;
+  const needOverride=!!(splashVisible||mode==='dark'||mode==='light');
+  if(!needOverride){
+    if(themeOverrideMeta){try{themeOverrideMeta.remove();}catch(e){}themeOverrideMeta=null;}
+    return;
+  }
+  const color=splashVisible?'#ffffff':(mode==='dark'?'#141414':'#ffffff');
+  if(!themeOverrideMeta){
+    themeOverrideMeta=document.createElement('meta');
+    themeOverrideMeta.setAttribute('name','theme-color');
+    themeOverrideMeta.setAttribute('data-role','theme-override');
+    head.insertBefore(themeOverrideMeta,head.firstChild);
+  }
+  themeOverrideMeta.content=color;
+  themeOverrideMeta.setAttribute('content',color);
+}
 function applyAppearance(){
   const c=state.config;
   const dark=c.theme==='dark'||(c.theme==='auto'&&systemPrefersDark());
@@ -705,7 +751,7 @@ function applyAppearance(){
   const splashVisible=!!splash&&!splash.classList.contains('hide');
   const sb=$('meta[name=apple-mobile-web-app-status-bar-style]');
   if(sb)sb.content=(dark&&!splashVisible)?'black-translucent':'default';
-  const meta=$('meta[name=theme-color]');if(meta)meta.content=(dark&&!splashVisible)?'#141414':'#ffffff';
+  syncThemeColor(dark,splashVisible,c.theme);
   /* 字号、配色与字体固定由样式表控制，清除旧版本可能残留的覆盖 */
   const root=document.documentElement.style;
   ['--accent','--fs','--font-base','--font-bubble'].forEach(k=>root.removeProperty(k));
@@ -723,6 +769,8 @@ function applyAppearance(){
   /* 清理旧版本留在消息容器上的背景，避免两层背景叠加 */
   const oldBg=$('#chat-bg');
   if(oldBg)oldBg.style.backgroundImage='';
+  /* 主题切换常伴随 Android Activity 重建，顺带校正底栏节点与显隐状态 */
+  ensureTabbar();
 }
 
 /* ------------------------------------------------------------------- sound */
@@ -1102,7 +1150,7 @@ function ensureNotifyPermission(){
 function registerSW(){
   if(!('serviceWorker' in navigator))return Promise.resolve(null);
   if(swReg)return Promise.resolve(swReg);
-  return navigator.serviceWorker.register('./sw.js?v=79',{scope:'./'})
+  return navigator.serviceWorker.register('./sw.js?v=81',{scope:'./'})
     .then(reg=>{swReg=reg;syncSWConfig();syncPeriodic();return reg;})
     .catch(()=>null);
 }
@@ -1924,14 +1972,29 @@ function autoGrow(t){
    letters 未读由 state.letterUnread 计数，红点直接渲染在底栏 tab 上。 */
 const TABS=[['conversations','对话','chat'],['cards','字卡','cards'],['calendar','日历','calendar'],['letters','信件','mail'],['settings','设置','sliders']];
 const SCREENS=['conversations','chat','cards','inspiration','calendar','letters','settings'];
-function buildScreens(){
-  $('#app').innerHTML=SCREENS.map(n=>'<section class="screen '+(n==='chat'?'chat-screen':'')+'" id="screen-'+n+'"></section>').join('');
+function tabbarHTML(){
   const tabIcon=t=>{
     if(t[0]==='letters')return '<span class="tab-icon-wrap">'+ic(t[2],20)+'<span class="tab-badge" id="letter-tab-badge"></span></span>';
     if(t[0]==='conversations')return '<span class="tab-icon-wrap">'+ic(t[2],20)+'<span class="tab-badge count" id="conv-tab-badge"></span></span>';
     return ic(t[2],20);
   };
-  $('.device').insertAdjacentHTML('beforeend','<nav class="tabbar" id="tabbar">'+TABS.map(t=>'<button class="tab" data-act="nav" data-screen="'+t[0]+'">'+tabIcon(t)+'<span>'+t[1]+'</span></button>').join('')+'</nav>');
+  return '<nav class="tabbar" id="tabbar">'+TABS.map(t=>'<button class="tab" data-act="nav" data-screen="'+t[0]+'">'+tabIcon(t)+'<span>'+t[1]+'</span></button>').join('')+'</nav>';
+}
+function buildScreens(){
+  $('#app').innerHTML=SCREENS.map(n=>'<section class="screen '+(n==='chat'?'chat-screen':'')+'" id="screen-'+n+'"></section>').join('');
+  $('.device').insertAdjacentHTML('beforeend',tabbarHTML());
+  updateLetterBadge();updateConvTabBadge();
+}
+/* 底栏自愈：Android 深浅模式切换会重建 WebAPK 的 Activity，个别机型重建后
+   body 的 hide-tabs 状态或 #tabbar 节点可能与当前页面不同步，导致对话列表页底栏消失。
+   每次渲染/回到前台都校正一次：缺节点则补建，hide-tabs 严格由 ui.screen 决定，选中态对齐当前页。 */
+function ensureTabbar(){
+  const dev=$('.device');if(!dev)return;
+  if(!$('#tabbar'))dev.insertAdjacentHTML('beforeend',tabbarHTML());
+  const chat=ui.screen==='chat';
+  document.body.classList.toggle('hide-tabs',chat);
+  const tabName=chat?'conversations':(ui.screen==='inspiration'?'cards':ui.screen);
+  $$('.tab').forEach(t=>t.classList.toggle('active',t.dataset.screen===tabName));
   updateLetterBadge();updateConvTabBadge();
 }
 function topbar(title,extra,titleClass){
@@ -2675,12 +2738,11 @@ function renderScreen(name){
   if(name!=='chat'&&ui.plusOpen)ui.plusOpen=false;
   if(name==='chat')clearUnread(ui.convId);
   ui.screen=name;
-  document.body.classList.toggle('hide-tabs',name==='chat');
   $$('.screen').forEach(s=>s.classList.toggle('active',s.id==='screen-'+name));
-  const tabName=name==='chat'?'conversations':(name==='inspiration'?'cards':name);
-  $$('.tab').forEach(t=>t.classList.toggle('active',t.dataset.screen===tabName));
+  ensureTabbar();
   const map={conversations:renderConversations,chat:renderChat,cards:renderCards,inspiration:renderInspiration,calendar:renderCalendar,letters:renderLetters,settings:renderSettings};
   (map[name]||renderConversations)();
+  saveNav({screen:name});
 }
 function renderCurrent(){
   /* 重渲染会整体替换 .scroll-area，先记录滚动位置，重建后恢复，避免交互后弹回顶部 */
@@ -3557,6 +3619,13 @@ function bindEvents(){
   document.addEventListener('copy',e=>{if(!isEditable(e.target))e.preventDefault();});
   document.addEventListener('cut',e=>{if(!isEditable(e.target))e.preventDefault();});
   document.addEventListener('click',onClick);
+  /* 聊天滚动时节流记录滚动位置，用于主题重建后原位恢复（scroll 不在 document 上冒泡，用捕获阶段） */
+  document.addEventListener('scroll',e=>{
+    const t=e&&e.target;
+    if(!t||!t.id||t.id!=='chat-scroll')return;
+    clearTimeout(navScrollTimer);
+    navScrollTimer=setTimeout(()=>saveNav({scroll:t.scrollTop}),120);
+  },true);
   document.addEventListener('change',onChange);
   document.addEventListener('input',onInput);
   document.addEventListener('keydown',e=>{
@@ -3574,7 +3643,7 @@ function bindEvents(){
   window.addEventListener('resize',()=>{if(ui.call&&ui.call.mini)renderCall();});
   window.addEventListener('orientationchange',()=>{if(ui.call&&ui.call.mini)renderCall();});
   window.addEventListener('beforeunload',flushSave);
-  const syncSystemTheme=()=>{if(state.config.theme==='auto')applyAppearance();};
+  const syncSystemTheme=()=>{if(state.config.theme==='auto')applyAppearance();ensureTabbar();};
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){flushSave();syncSWConfig();return;}
     /* 回到前台：Wake Lock 在页面隐藏时会被系统自动释放，需重新申请；心跳在后台仍持续运行 */
@@ -3605,20 +3674,34 @@ function startSplash(){
 async function init(){
   buildScreens();
   bindEvents();
+  /* 先读导航快照：系统主题与快照不同 → 判定为 Android 主题切换引起的 Activity 重建 */
+  const nav=readNav();
+  const rebuild=!!(nav&&typeof nav.sysDark==='boolean'&&nav.sysDark!==systemPrefersDark());
   state=await loadState();
-  ui.convId=state.conversations[0]&&state.conversations[0].id;
+  const restoredConv=rebuild&&convById(nav.convId)?nav.convId:null;
+  ui.convId=restoredConv||(state.conversations[0]&&state.conversations[0].id);
   const nd=new Date();ui.calYear=nd.getFullYear();ui.calMonth=nd.getMonth()+1;ui.calDay=todayKey();
   applyAppearance();
   registerSW();
   const h=location.hash.slice(1);
-  const screen=SCREENS.indexOf(h)>=0?h:'conversations';
+  let screen=SCREENS.indexOf(h)>=0?h:'conversations';
+  if(rebuild&&SCREENS.indexOf(nav.screen)>=0)screen=nav.screen;
   if(h!==screen)location.hash=screen;
   renderScreen(screen);
+  if(rebuild&&screen==='chat'&&typeof nav.scroll==='number'){
+    const sc=$('#chat-scroll');if(sc)requestAnimationFrame(()=>{sc.scrollTop=nav.scroll;});
+  }
   reconcileBackground();
   syncSWConfig();
   renderCall();
   scheduleIncomingCall();
-  startSplash();
+  /* 主题切换重建时跳过开屏动画，避免"重新启动"的观感；正常冷启动仍播开场 */
+  if(rebuild){
+    const sp=$('#splash');if(sp)sp.remove();
+    applyAppearance();
+  }else startSplash();
+  /* 刷新快照为当前状态与系统主题，保证下次冷启动不会误判为主题重建 */
+  saveNav({screen:screen,convId:ui.convId});
 }
 init();
 })();
