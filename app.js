@@ -12,7 +12,7 @@ const fmtTime = ts=>{const d=new Date(ts);return String(d.getHours()).padStart(2
 const stamp = ()=>{const d=new Date();return d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')+'-'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0');};
 function getPath(o,p){return p.split('.').reduce((a,k)=>a==null?undefined:a[k],o);}
 function setPath(o,p,v){const k=p.split('.');let a=o;for(let i=0;i<k.length-1;i++)a=a[k[i]];a[k[k.length-1]]=v;}
-const STICKER_GROUP='表情包',EMOJI_GROUP='emoji',POKE_GROUP='拍一拍文案',POKE_RATE=20;
+const STICKER_GROUP='表情包',EMOJI_GROUP='emoji',POKE_GROUP='拍一拍文案',POKE_RATE=8;
 const DEFAULT_WORDS=['嗯','好','哈哈','知道了','稍等','可以','好的','收到','是的','不是','谢谢','对不起','没关系','在吗','来了','马上','明白了','辛苦了','不错','加油'];
 /* 拼字默认词库：用户可自行添加、修改、删除，数量不限。
    词库实际数据保存在 state.spellWords，此处仅为首次初始化与数据迁移的默认值。 */
@@ -307,7 +307,7 @@ function normalizeMessages(list){
   if(!Array.isArray(list))return [];
   return list.filter(m=>m&&m.type!=='quiz-answer'&&(m.text||m.audio||m.image)).map(m=>{
     const reactions=normalizeReactions(m);
-    return {id:m.id||uid(),role:m.role==='user'?'user':'other',text:String(m.text||(m.audio?'语音消息':(m.image?'表情包':''))),ts:Number(m.ts)||Date.now(),received:m.received!==false,read:!!m.read,memberId:m.memberId||null,quote:m.quote?String(m.quote):null,type:(m.type==='poke'||m.type==='ignored'||m.type==='quiz'||m.type==='photo'||m.type==='call-end')?m.type:null,image:typeof m.image==='string'?m.image:null,audio:typeof m.audio==='string'?m.audio:null,duration:Number(m.duration)||0,reaction:reactions[0]||null,reactions:reactions,quizId:typeof m.quizId==='string'?m.quizId:null,quiz:m.quiz&&typeof m.quiz==='object'?{title:String(m.quiz.title||''),type:m.quiz.type==='multiple'?'multiple':'single',options:Array.isArray(m.quiz.options)?m.quiz.options.map(o=>String(o)):[],status:m.quiz.status==='answered'?'answered':'waiting',answers:Array.isArray(m.quiz.answers)?m.quiz.answers.map(n=>Number(n)||0):[],at:Number(m.quiz.at)||0}:null};
+    return {id:m.id||uid(),role:m.role==='user'?'user':'other',text:String(m.text||(m.audio?'语音消息':(m.image?'表情包':''))),ts:Number(m.ts)||Date.now(),received:m.received!==false,read:!!m.read,memberId:m.memberId||null,quote:m.quote?String(m.quote):null,quoteId:typeof m.quoteId==='string'&&m.quoteId?m.quoteId:null,type:(m.type==='poke'||m.type==='ignored'||m.type==='quiz'||m.type==='photo'||m.type==='call-end')?m.type:null,image:typeof m.image==='string'?m.image:null,audio:typeof m.audio==='string'?m.audio:null,duration:Number(m.duration)||0,reaction:reactions[0]||null,reactions:reactions,quizId:typeof m.quizId==='string'?m.quizId:null,quiz:m.quiz&&typeof m.quiz==='object'?{title:String(m.quiz.title||''),type:m.quiz.type==='multiple'?'multiple':'single',options:Array.isArray(m.quiz.options)?m.quiz.options.map(o=>String(o)):[],status:m.quiz.status==='answered'?'answered':'waiting',answers:Array.isArray(m.quiz.answers)?m.quiz.answers.map(n=>Number(n)||0):[],at:Number(m.quiz.at)||0}:null};
   });
 }
 function normalizeMembers(list){
@@ -513,7 +513,7 @@ function flushSave(){
 function saveState(){clearTimeout(saveTimer);saveTimer=setTimeout(flushSave,100);}
 
 /* ----------------------------------------------------------- small pieces */
-const ui={screen:'conversations',convId:null,draft:'',typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),selected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimer:null,pendingReplyAt:0,pendingReplyForce:false,proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false};
+const ui={screen:'conversations',convId:null,draft:'',typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimer:null,pendingReplyAt:0,pendingReplyForce:false,proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false};
 /* 通话：纯装饰，无任何采集能力；来电/接通时刻与挂断时刻纯随机，接通/拒接固定各 50%，无开关、无人为干预 */
 const CALL_REJECT_REASONS=[
   '对方正在忙，暂时无法接听',
@@ -695,6 +695,10 @@ function applyAppearance(){
   const c=state.config;
   const dark=c.theme==='dark'||(c.theme==='auto'&&systemPrefersDark());
   document.documentElement.dataset.theme=dark?'dark':'light';
+  /* 独立 App 标记：iOS 用 navigator.standalone，其它 PWA 用 display-mode；顶栏据此下拉并做状态栏过渡 */
+  let standalone=false;
+  try{standalone=!!(navigator.standalone||(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches));}catch(e){}
+  document.documentElement.classList.toggle('standalone',standalone);
   /* iOS 独立 App：开屏动画为白色全屏，开场阶段用浅底黑字(default)状态栏与白底衔接；
      动画结束后 light 主题维持 default，dark 主题改透明(black-translucent)让深色延伸顶部 */
   const splash=$('#splash');
@@ -1045,7 +1049,7 @@ function ensureNotifyPermission(){
 function registerSW(){
   if(!('serviceWorker' in navigator))return Promise.resolve(null);
   if(swReg)return Promise.resolve(swReg);
-  return navigator.serviceWorker.register('./sw.js?v=68',{scope:'./'})
+  return navigator.serviceWorker.register('./sw.js?v=73',{scope:'./'})
     .then(reg=>{swReg=reg;syncSWConfig();syncPeriodic();return reg;})
     .catch(()=>null);
 }
@@ -1343,12 +1347,12 @@ function triggerReply(force,convId){
     finishReply(!!force,conv.id);
   },delay);
 }
-// 消息条数只由「连句发送」决定：关闭=1条；开启时 1条35% / 2条35% / 3条30%，系统随机决定，每条内容都是一条独立消息，不在一条消息内拼接多张字卡
-// 拼字只影响单条消息的来源，不参与条数：拼字开+连句关=1条但来源随机；拼字开+连句开=条数同样按 35/35/30 且每条来源随机；连句开+拼字关=仅字卡/灵感
+// 消息条数只由「连句发送」决定：关闭=1条；开启时 1条20% / 2条45% / 3条35%，系统随机决定，每条内容都是一条独立消息，不在一条消息内拼接多张字卡
+// 拼字只影响单条消息的来源，不参与条数：拼字开+连句关=1条但来源随机；拼字开+连句开=条数同样按 20/45/35 且每条来源随机；连句开+拼字关=仅字卡/灵感
 function replyCount(){
   if(!state.config.joinSentences)return 1;
   const r=Math.random()*100;
-  return r<35?1:(r<70?2:3);
+  return r<20?1:(r<65?2:3);
 }
 /* 连句发送：每条独立消息之间间隔 1~10 秒（含端点）随机，第一条立即发出 */
 const REPLY_GAP_MIN_MS=1000;
@@ -1372,19 +1376,20 @@ function finishReply(force,convId){
   }
   const count=replyCount();
   const contents=pickCards(count);
-  let quote=null;
+  let quote=null,quoteId=null;
   if(c.quoteReply&&Math.random()*100<Number(c.quoteRate||0)){
     const users=msgs.filter(m=>m.role==='user').slice(-10);
     if(users.length){
       const picked=users[Math.floor(Math.random()*users.length)];
-      const q=picked.audio?'[语音] '+fmtDur(picked.duration):picked.text;
+      const q=quoteTextOf(picked);
       quote=q.length>42?q.slice(0,42)+'…':q;
+      quoteId=picked.id;
     }
   }
   const sender=conv.type==='group'?randomMember(conv):null;
   const sendOne=(item,i)=>{
     const text=item.text||'',image=item.image||null;
-    msgs.push({id:uid(),role:'other',text:text,image:image,ts:Date.now(),memberId:sender?sender.id:null,quote:i===0?quote:null,read:false});
+    msgs.push({id:uid(),role:'other',text:text,image:image,ts:Date.now(),memberId:sender?sender.id:null,quote:i===0?quote:null,quoteId:i===0?quoteId:null,read:false});
     saveState();bumpUnread(conv.id);if(active&&!document.hidden)renderChat();notify(text||'[表情包]',sender,conv);
   };
   /* 每一条内容都是一条独立消息依次发出；句数概率即消息条数，不在一条消息里拼接多张字卡 */
@@ -1558,8 +1563,8 @@ function captureInspiration(text){
 }
 function addUserMessage(text,convId){
   const conv=convById(convId)||activeConv();if(!conv)return;
-  const quote=ui.quoteTarget&&ui.quoteTarget.convId===conv.id?ui.quoteTarget.text:null;
-  const msg={id:uid(),role:'user',text:text,ts:Date.now(),received:true,read:false,memberId:null,quote:quote};
+  const quoteTarget=ui.quoteTarget&&ui.quoteTarget.convId===conv.id?ui.quoteTarget:null;
+  const msg={id:uid(),role:'user',text:text,ts:Date.now(),received:true,read:false,memberId:null,quote:quoteTarget?quoteTarget.text:null,quoteId:quoteTarget&&quoteTarget.id||null};
   convMessages(conv).push(msg);
   captureInspiration(text);
   maybeSystemReaction(msg.id,conv.id);
@@ -1779,14 +1784,36 @@ function reconcileReactions(){
     else scheduleReaction(mid,p.convId,p.at);
   });
 }
+/* 引用定位：优先用落地时记录的原文 ID；旧备份没有 ID 时，按引用文本从当前消息往前回溯匹配 */
+function findQuoteSourceId(m,conv){
+  if(!m||!m.quote||!conv)return null;
+  const msgs=convMessages(conv);
+  if(m.quoteId){
+    const hit=msgs.find(x=>x.id===m.quoteId);
+    if(hit)return hit.id;
+  }
+  const q=String(m.quote).replace(/…$/,'').trim();
+  if(!q)return null;
+  const idx=msgs.findIndex(x=>x.id===m.id);
+  const start=idx>=0?idx-1:msgs.length-1;
+  for(let i=start;i>=0;i--){
+    const t=quoteTextOf(msgs[i]);
+    if(t===q||t.slice(0,q.length)===q)return msgs[i].id;
+  }
+  for(let i=start;i>=0;i--){
+    const t=quoteTextOf(msgs[i]);
+    if(t.length>=2&&q.slice(0,t.length)===t)return msgs[i].id;
+  }
+  return null;
+}
 /* 定位高亮：单一定时器管理，避免连续定位时旧定时器提前清掉新高亮 */
 function highlightLocatedMessage(msgId){
   clearTimeout(ui.locateTimer);
-  ui.peek.clear();ui.peek.add(msgId);
+  ui.peek.clear();ui.peek.add(msgId);ui.locatedId=msgId;
   renderChat(true);
   const el=$('[data-msg="'+msgId+'"]');if(el)requestAnimationFrame(()=>el.scrollIntoView({block:'center',behavior:'smooth'}));
   ui.locateTimer=setTimeout(()=>{
-    ui.locateTimer=null;ui.peek.delete(msgId);
+    ui.locateTimer=null;ui.peek.delete(msgId);ui.locatedId=null;
     if(ui.screen==='chat')renderChat(true);
   },2600);
 }
@@ -1914,12 +1941,12 @@ function messageHTML(m){
   }
   /* 有引用时，情绪反应改为正常流排在引用块上方，避免悬浮反应压住引用内容；无引用时保持原有气泡上方悬浮样式 */
   const quoteReactions=(m.quote&&reactionList(m).length)?'<div class="msg-reactions">'+reactionsHTML(m)+'</div>':'';
-  return '<div class="msg message '+(mine?'mine':'theirs')+(peek?' peek':'')+(c.showTimestamp?' show-ts':'')+'" data-msg="'+m.id+'">'+
+  return '<div class="msg message '+(mine?'mine':'theirs')+(peek?' peek':'')+(ui.locatedId===m.id?' located':'')+(c.showTimestamp?' show-ts':'')+'" data-msg="'+m.id+'">'+
     (c.showAvatar?avatarHTML(avatar,name,color,32,mine?'':'data-act="poke-avatar"'):'')+
     '<div class="msg-body">'+
       (c.showName?'<div class="msg-name">'+esc(name)+'</div>':'')+
       quoteReactions+
-      (m.quote?'<div class="quote">'+ic('quote',12)+esc(m.quote)+'</div>':'')+
+      (m.quote?'<div class="quote" data-act="quote-locate" role="button" tabindex="0" title="点击定位原文">'+ic('quote',12)+'<span class="quote-text">'+esc(m.quote)+'</span><span class="quote-jump">'+ic('at',12)+'</span></div>':'')+
       bubbleWrapHTML(m.image?'<div class="'+(m.type==='photo'?'photo-bubble':'sticker-bubble')+'"><img src="'+esc(m.image)+'" alt="'+(m.type==='photo'?'图片':'表情包')+'"></div>':m.audio?voiceBubbleHTML(m):'<div class="bubble">'+esc(m.text).replace(/\n/g,'<br>')+'</div>',m,!!quoteReactions)+
       '<div class="meta">'+readStatusHTML(m,c)+'<span class="ts">'+fmtTime(m.ts)+'</span></div>'+
     '</div></div>';
@@ -2233,9 +2260,9 @@ function renderSettings(){
       toggleRow('引用回复','config.quoteReply')+
       quoteRateRow()+
       toggleRow('连句发送','config.joinSentences')+
-      '<div class="join-hint">关闭时仅发送 1 条消息；开启后系统随机发送 1–3 条独立消息：1 条 35%、2 条 35%、3 条 30%</div>'+
+      '<div class="join-hint">关闭时仅发送 1 条消息；开启后系统随机发送 1–3 条独立消息：1 条 20%、2 条 45%、3 条 35%</div>'+
       toggleRow('拼字发送','config.spellEnabled')+
-      '<div class="join-hint">开启后，每条消息从字卡、灵感拾取或系统拼字中随机抽取：连句关闭时发送 1 条，连句开启时条数同样按 1 条 35%、2 条 35%、3 条 30% 随机；拼字字词由系统随机选取，人为无法操控</div>'+
+      '<div class="join-hint">开启后，每条消息从字卡、灵感拾取或系统拼字中随机抽取：连句关闭时发送 1 条，连句开启时条数同样按 1 条 20%、2 条 45%、3 条 35% 随机；拼字字词由系统随机选取，人为无法操控</div>'+
       spellCountRow()+
     '</div></div>'+
     '<div class="section"><h2 class="section-title">主 动</h2><div class="panel">'+
@@ -2948,11 +2975,20 @@ const ACTIONS={
   'msg-quote':t=>{
     const id=t.dataset.msgId,conv=activeConv();if(!conv)return;
     const m=convMessages(conv).find(x=>x.id===id);if(!m)return;
-    ui.quoteTarget={convId:conv.id,text:quoteTextOf(m)};
+    ui.quoteTarget={convId:conv.id,text:quoteTextOf(m),id:m.id};
     ui.peek.clear();renderChat(true);
     const d=$('#draft');if(d)try{d.focus();}catch(e){}
   },
   'quote-cancel':()=>{ui.quoteTarget=null;renderChat(true);},
+  'quote-locate':t=>{
+    const host=t.closest('.msg[data-msg]');if(!host)return;
+    const conv=activeConv();if(!conv)return;
+    const m=convMessages(conv).find(x=>x.id===host.dataset.msg);
+    if(!m||!m.quote)return;
+    const srcId=findQuoteSourceId(m,conv);
+    if(!srcId){toast('原文已删除或不在当前对话');return;}
+    highlightLocatedMessage(srcId);
+  },
   'card-add':()=>openCardEditor(''),
   'spell-open':()=>openSpellLibrary(),
   'spell-library-reopen':()=>openSpellLibrary(),
@@ -3056,7 +3092,8 @@ const ACTIONS={
     const msg={id:uid(),role:'user',text:'表情包',image:c.image,ts:Date.now(),received:true,read:false,memberId:null,quote:null};
     convMessages(conv).push(msg);
     maybeSystemReaction(msg.id,conv.id);
-    closeModal();saveState();renderChat(true);playSendSound();triggerReply(false,conv.id);
+    /* 发送后滚到底部让新表情顶上来：renderChat() 无参→scrollBottom(null) 贴底；用 true 会保持旧位置导致消息不顶上去 */
+    closeModal();saveState();renderChat();playSendSound();triggerReply(false,conv.id);
   },
   /* 批量添加：移入右上角菜单保留 */
   'card-batch-add':()=>showModal('<div class="modal-card"><h3>批量添加</h3><p class="modal-hint">一行一条；用【分组名】单独占一行即可为后续字卡切换分组</p><textarea class="text-area" data-role="batch-input" rows="8"></textarea><div class="modal-actions"><button class="btn ghost" data-act="modal-close">取消</button><button class="btn primary" data-act="card-batch-save">添加</button></div></div>'),
