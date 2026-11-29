@@ -163,7 +163,7 @@ function makeDefaults(){
       joinSentences:false,
       spellEnabled:false,spellCount:'2-3',
       notify:false,
-      keepAlive:true,
+      keepAlive:false,
       autoHangup:false,
       soundEnabled:true,
       lastProactiveAt:0,
@@ -235,7 +235,8 @@ function normalize(s){
   delete out.config.soundList;
   out.config.proactiveMin=Math.max(0,Number(out.config.proactiveMin)||0);
   out.config.lastProactiveAt=Math.max(0,Number(out.config.lastProactiveAt)||0);
-  out.config.keepAlive=out.config.keepAlive!==false;
+  /* v37：后台保活默认关闭，必须由用户手动开启；只有显式 true 才保留开启状态 */
+  out.config.keepAlive=out.config.keepAlive===true;
   out.config.autoHangup=!!out.config.autoHangup;
   /* 已读不回概率固定 15%，忽略历史数据中用户自设值 */
   out.config.ignoreRate=IGNORE_RATE;
@@ -341,7 +342,7 @@ function flushSave(){
 function saveState(){clearTimeout(saveTimer);saveTimer=setTimeout(flushSave,100);}
 
 /* ----------------------------------------------------------- small pieces */
-const ui={screen:'conversations',convId:null,draft:'',typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),selected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimer:null,pendingReplyAt:0,pendingReplyForce:false,proTimer:null,nextProactiveAt:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImage:null,cssDraft:null,quizDraft:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false};
+const ui={screen:'conversations',convId:null,draft:'',typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),selected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimer:null,pendingReplyAt:0,pendingReplyForce:false,proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false};
 /* 通话：纯装饰，无任何采集能力；来电/接通时刻与挂断时刻纯随机，接通/拒接固定各 50%，无开关、无人为干预 */
 const CALL_REJECT_REASONS=[
   '对方正在忙，暂时无法接听',
@@ -434,7 +435,13 @@ function openMenu(items){
   showModal('<div class="modal-card menu">'+items.map(i=>'<button class="menu-item '+(i.danger?'danger':'')+'" data-act="'+i.act+'">'+ic(i.icon,18)+'<span>'+esc(i.label)+'</span></button>').join('')+'<button class="menu-item cancel" data-act="modal-close">取消</button></div>');
 }
 function pickFile(accept,cb){
-  const inp=$('#file-input');inp.value='';inp.accept=accept;inp.onchange=()=>{const f=inp.files&&inp.files[0];if(f)cb(f);};inp.click();
+  const inp=$('#file-input');inp.value='';inp.accept=accept;inp.multiple=false;inp.onchange=()=>{const f=inp.files&&inp.files[0];if(f)cb(f);};inp.click();
+}
+/* 多选文件（表情包批量添加）：用完复位 multiple，避免影响头像/背景/导入等单文件入口 */
+function pickFiles(accept,cb){
+  const inp=$('#file-input');inp.value='';inp.accept=accept;inp.multiple=true;
+  inp.onchange=()=>{const fs=Array.from(inp.files||[]);inp.multiple=false;if(fs.length)cb(fs);};
+  inp.click();
 }
 function readDataURL(f){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(r.error);r.readAsDataURL(f);});}
 async function readImage(f,max){
@@ -506,7 +513,13 @@ function applyAppearance(){
   const c=state.config;
   const dark=c.theme==='dark'||(c.theme==='auto'&&systemPrefersDark());
   document.documentElement.dataset.theme=dark?'dark':'light';
-  const meta=$('meta[name=theme-color]');if(meta)meta.content=dark?'#141414':'#ffffff';
+  /* iOS 独立 App：开场动画是深色全屏，此时用透明状态栏让深色延伸到顶部、不再有浅色断层；
+     动画结束后 light 主题回浅底黑字(default)，dark 主题保持透明，避免白字压浅底看不清 */
+  const splash=$('#splash');
+  const splashVisible=!!splash&&!splash.classList.contains('hide');
+  const sb=$('meta[name=apple-mobile-web-app-status-bar-style]');
+  if(sb)sb.content=(dark||splashVisible)?'black-translucent':'default';
+  const meta=$('meta[name=theme-color]');if(meta)meta.content=splashVisible?'#101010':(dark?'#141414':'#ffffff');
   /* 字号、配色与字体固定由样式表控制，清除旧版本可能残留的覆盖 */
   const root=document.documentElement.style;
   ['--accent','--fs','--font-base','--font-bubble'].forEach(k=>root.removeProperty(k));
@@ -763,7 +776,7 @@ function ensureNotifyPermission(){
 function registerSW(){
   if(!('serviceWorker' in navigator))return Promise.resolve(null);
   if(swReg)return Promise.resolve(swReg);
-  return navigator.serviceWorker.register('./sw.js?v=33',{scope:'./'})
+  return navigator.serviceWorker.register('./sw.js?v=37',{scope:'./'})
     .then(reg=>{swReg=reg;syncSWConfig();syncPeriodic();return reg;})
     .catch(()=>null);
 }
@@ -1120,10 +1133,70 @@ function fireProactive(){
   saveState();syncSWConfig();
   triggerReply(true);
 }
-function scheduleProactive(){
-  clearTimeout(ui.proTimer);
+/* ------------------------------------------------------------ 后台保活（前端持续调度）
+   浏览器无法保证页面在系统后台真正常驻，但只要页面进程存活，就通过：
+   ① 常驻心跳（后台被节流仍会周期性触发）自愈定时器、补发过期消息；
+   ② Wake Lock 屏幕常亮（若浏览器支持）降低被系统休眠/回收的概率；
+   ③ Service Worker periodicSync（已有）在页面完全关闭后兜底通知。
+   三者配合使「开启保活后调度不中断」。默认关闭，仅用户手动开启后运行。 */
+const KEEPALIVE_TICK_MS=1000;
+function requestWakeLock(){
+  if(!state||!state.config||!state.config.keepAlive)return;
+  if(ui.wakeLock)return;
+  if(typeof navigator==='undefined'||!navigator.wakeLock||!navigator.wakeLock.request)return;
+  const gen=(Number(ui.wakeLockGen)||0)+1;ui.wakeLockGen=gen;
+  try{
+    const p=navigator.wakeLock.request('screen');
+    if(!p||!p.then)return;
+    /* 申请是异步的：期间若已关闭保活或已释放，直接丢弃新锁，避免"复活"已停用的保活 */
+    p.then(l=>{
+      if(!state||!state.config||!state.config.keepAlive||ui.wakeLockGen!==gen){
+        try{if(l&&l.release)l.release();}catch(e){}
+        return;
+      }
+      ui.wakeLock=l;
+      if(l&&l.addEventListener)l.addEventListener('release',()=>{if(ui.wakeLock===l)ui.wakeLock=null;});
+    }).catch(()=>{});
+  }catch(e){}
+}
+function releaseWakeLock(){
+  ui.wakeLockGen=(Number(ui.wakeLockGen)||0)+1;
+  const l=ui.wakeLock;ui.wakeLock=null;
+  if(l&&l.release){try{const p=l.release();if(p&&p.catch)p.catch(()=>{});}catch(e){}}
+}
+function keepAliveTick(){
+  if(!state||!state.config||!state.config.keepAlive)return;
   const min=Number(state.config.proactiveMin)||0;
-  if(min<=0){ui.nextProactiveAt=0;return;}
+  const now=Date.now();
+  if(min>0){
+    const due=(Number(state.config.lastProactiveAt)||0)+min*60000;
+    /* 后台节流导致原定时器错过触发时刻时，心跳立即补发并重建周期，避免调度停滞 */
+    if(now>=due){
+      clearTimeout(ui.proTimer);ui.proTimer=null;ui.nextProactiveAt=0;
+      fireProactive();
+    }
+    if(!ui.proTimer)scheduleProactive();
+  }else if(ui.proTimer){
+    clearTimeout(ui.proTimer);ui.proTimer=null;ui.nextProactiveAt=0;
+  }
+  requestWakeLock();
+}
+function startKeepAlive(){
+  if(ui.keepAliveTimer)return;/* 心跳常驻，只创建一次，关闭前不会自行停止 */
+  requestWakeLock();
+  ui.keepAliveTimer=setInterval(keepAliveTick,KEEPALIVE_TICK_MS);
+  scheduleProactive();/* 开启即建立主动发送调度，不必等第一次心跳 */
+}
+function stopKeepAlive(){
+  clearInterval(ui.keepAliveTimer);ui.keepAliveTimer=null;
+  releaseWakeLock();
+  clearTimeout(ui.proTimer);ui.proTimer=null;ui.nextProactiveAt=0;
+}
+function scheduleProactive(){
+  clearTimeout(ui.proTimer);ui.proTimer=null;
+  const min=Number(state.config.proactiveMin)||0;
+  /* 保活总闸：关闭时前端不做任何主动调度 */
+  if(!state.config.keepAlive||min<=0){ui.nextProactiveAt=0;return;}
   const base=Number(state.config.lastProactiveAt)||Date.now();
   const wait=Math.max(1000,base+min*60000-Date.now());
   ui.nextProactiveAt=Date.now()+wait;
@@ -1140,14 +1213,16 @@ function reconcileBackground(){
     const force=!!ui.pendingReplyForce;ui.pendingReplyForce=null;
     const conv=activeConv();if(conv)finishReply(force,conv.id);
   }
+  /* 保活开关是前端持续调度的总闸：开启时常驻心跳，关闭时彻底停止并释放 Wake Lock */
+  if(state.config.keepAlive)startKeepAlive();else stopKeepAlive();
   const min=Number(state.config.proactiveMin)||0;
-  if(min>0){
+  if(state.config.keepAlive&&min>0){
     if(now>=(Number(state.config.lastProactiveAt)||0)+min*60000){
       clearTimeout(ui.proTimer);ui.nextProactiveAt=0;fireProactive();
     }
     scheduleProactive();
   }else{
-    clearTimeout(ui.proTimer);ui.nextProactiveAt=0;
+    clearTimeout(ui.proTimer);ui.proTimer=null;ui.nextProactiveAt=0;
   }
   reconcileQuizzes();
   reconcileReactions();
@@ -1359,6 +1434,7 @@ function clearQuizTimers(){
 /* 重置/导入前统一清理所有运行时定时器，避免旧定时器对新 state 补发消息 */
 function clearRuntimeTimers(){
   clearQuizTimers();clearReactionTimers();
+  stopKeepAlive();
   clearTimeout(ui.replyTimer);ui.replyTimer=null;ui.pendingReplyAt=0;ui.pendingReplyForce=false;
   clearTimeout(ui.proTimer);ui.proTimer=null;ui.nextProactiveAt=0;
   if(Array.isArray(ui.replyBatch)){ui.replyBatch.forEach(k=>clearTimeout(k));ui.replyBatch=[];}
@@ -1783,7 +1859,7 @@ function renderSettings(){
       toggleRow('系统通知','config.notify')+
       '<div class="join-hint">开启时请允许浏览器通知；添加到桌面后可通过手机系统通知接收消息</div>'+
       toggleRow('后台保活','config.keepAlive')+
-      '<div class="join-hint">开启后切换到后台仍会尝试补发消息；关闭可减少耗电</div>'+
+      '<div class="join-hint">默认关闭，需手动开启。开启后持续在前端调度：切到后台也不停止，定时器被系统节流会自动补发；支持屏幕常亮的设备会更难被系统休眠。关闭可减少耗电</div>'+
       toggleRow('允许系统自动挂断','config.autoHangup')+
       '<div class="join-hint">默认关闭；关闭时通话只能由用户挂断，后台仍会计时。开启后系统会在通话中纯随机挂断，挂断原因也从日常原因中随机抽取</div>'+
       toggleRow('发送音效','config.soundEnabled')+
@@ -1948,19 +2024,25 @@ function openContactEditor(conv){
       contactProfileBlock('other','对方昵称',ui.contactDraft.otherName,ui.contactDraft.otherAvatar,'contact-avatar-pick')+'</div>'+
     '<div class="modal-actions"><button class="btn ghost" data-act="modal-close">取消</button><button class="btn primary" data-act="contact-save">'+(editing?'保存':'添加并进入')+'</button></div></div>');
 }
+function cardImagesPrevHTML(){
+  return (ui.cardImages||[]).map(img=>'<img src="'+esc(img)+'" alt="表情包">').join('');
+}
 function openCardEditor(text,id){
   const card=id?state.cards.find(c=>c.id===id):null;
   const cur=card?card.group:'默认';
-  ui.cardImage=card&&card.image?card.image:null;
-  const prev=ui.cardImage?'<img src="'+esc(ui.cardImage)+'" alt="表情包">':'';
+  /* 编辑已有字卡仍是单张替换；新增时可一次选择多张，全部自动归入表情包分组 */
+  ui.cardImages=card&&card.image?[card.image]:[];
+  const prev=cardImagesPrevHTML();
+  const hint=id?'单张编辑，可直接修改内容；图片为单张替换':'一行一条文字字卡；表情包可一次选择多张图片，每张独立加入「'+esc(STICKER_GROUP)+'」分组';
+  const label=id?'表情包图片（替换当前图片）':'表情包图片（可多选，选择后自动归入「'+esc(STICKER_GROUP)+'」分组）';
   showModal('<div class="modal-card"><h3>'+(id?'编辑字卡':'加入字卡库')+'</h3>'+
-    '<p class="modal-hint">'+(id?'单张编辑，可直接修改内容':'一行一条，每行会成为一张独立字卡；留空的行会自动跳过')+'</p>'+
+    '<p class="modal-hint">'+hint+'</p>'+
     '<textarea class="text-area" data-role="card-input" rows="5">'+esc(card?card.text:(text||''))+'</textarea>'+
     '<div class="field" style="margin-top:10px"><label>分组（表情包请用下方「选择图片」添加，会自动归入表情包分组）</label><select class="select" data-role="card-group">'+
       state.groups.filter(g=>g.name!==STICKER_GROUP).map(g=>'<option '+(g.name===cur?'selected':'')+' value="'+esc(g.name)+'">'+esc(g.name)+'</option>').join('')+
     '</select></div>'+
-    '<div class="field"><label>表情包图片（选择后自动归入「'+esc(STICKER_GROUP)+'」分组）</label>'+
-      '<div class="gm-new"><button class="mini-btn" data-act="sticker-pick">'+ic('image',14)+'选择图片</button><button class="mini-btn ghost" data-act="sticker-clear">清除</button></div>'+
+    '<div class="field"><label>'+label+'</label>'+
+      '<div class="gm-new"><button class="mini-btn" data-act="sticker-pick" data-edit="'+(id?'1':'0')+'">'+ic('image',14)+(id?'选择图片':'选择图片（可多选）')+'</button><button class="mini-btn ghost" data-act="sticker-clear">清除</button></div>'+
       '<div class="sticker-preview" id="sticker-preview">'+prev+'</div>'+
     '</div>'+
     '<div class="modal-actions"><button class="btn ghost" data-act="modal-close">取消</button><button class="btn primary" data-act="card-save" data-id="'+(id||'')+'">保存</button></div></div>');
@@ -2234,13 +2316,17 @@ const ACTIONS={
     state.inspiration=(state.inspiration||[]).filter(x=>x.id!==t.dataset.id);
     saveState();renderInspiration();toast('已删除');
   }),
-  'sticker-pick':()=>pickFile('image/*',async f=>{
+  'sticker-pick':t=>pickFiles('image/*',async files=>{
     try{
-      ui.cardImage=await readImage(f,512);
-      const p=$('#sticker-preview');if(p)p.innerHTML='<img src="'+esc(ui.cardImage)+'" alt="表情包">';
+      /* 编辑单张字卡时只取第一张替换；新增时一次读多张并追加，可多次选择累加 */
+      const list=t.dataset.edit==='1'?files.slice(0,1):files;
+      const imgs=await Promise.all(list.map(f=>readImage(f,512)));
+      ui.cardImages=(t.dataset.edit==='1'?[]:(ui.cardImages||[])).concat(imgs);
+      const p=$('#sticker-preview');if(p)p.innerHTML=cardImagesPrevHTML();
+      if(imgs.length>1)toast('已选择 '+imgs.length+' 张图片');
     }catch(e){toast('读取失败');}
   }),
-  'sticker-clear':()=>{ui.cardImage=null;const p=$('#sticker-preview');if(p)p.innerHTML='';},
+  'sticker-clear':()=>{ui.cardImages=[];const p=$('#sticker-preview');if(p)p.innerHTML='';},
   'sticker-picker':()=>openStickerPicker(),
   'plus-menu':()=>togglePlusMenu(),
   'call-voice':()=>{closePlusMenu();beginCall('voice','outgoing');},
@@ -2313,7 +2399,8 @@ const ACTIONS={
   'card-save':t=>{
     const box=t.closest('.modal-card');
     const raw=$('[data-role=card-input]',box).value;
-    const image=ui.cardImage;
+    const images=(ui.cardImages||[]).slice();
+    const image=images[0]||null;
     const group=image?STICKER_GROUP:($('[data-role=card-group]',box).value||'默认');
     const id=t.dataset.id;
     if(id){
@@ -2324,16 +2411,17 @@ const ACTIONS={
       saveState();
     }else{
       const lines=raw.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-      if(image){
-        const r=addCards([{text:lines[0]||'表情包',group:group,image:image}]);
-        toast(r.added?'已加入字卡库':'字卡已存在');
+      if(images.length){
+        /* 每张图片独立成一张表情包字卡，文本框内容作为它们的文字（可留空） */
+        const r=addCards(images.map(img=>({text:lines[0]||'表情包',group:STICKER_GROUP,image:img})));
+        toast(r.added?'已加入 '+r.added+' 张表情包'+(r.dup?' · 去重 '+r.dup+' 张':''):'表情包已存在');
       }else{
         if(!lines.length){toast('内容不能为空');return;}
         const r=addCards(lines.map(text=>({text:text,group:group})));
         toast('添加 '+r.added+' 张'+(r.dup?' · 去重 '+r.dup+' 张':''));
       }
     }
-    ui.cardImage=null;closeModal();if(ui.screen==='cards')renderCards();
+    ui.cardImages=[];closeModal();if(ui.screen==='cards')renderCards();
   },
   'card-select':t=>{
     const id=t.dataset.id;
@@ -2477,15 +2565,17 @@ function onConfigChange(path,val){
   if(path==='config.proactiveMin'){
     state.config.lastProactiveAt=Date.now();
     scheduleProactive();
-    if(state.config.notify&&val>0)syncPeriodic();else unregisterPeriodic();
+    if(state.config.keepAlive&&state.config.notify&&val>0)syncPeriodic();else unregisterPeriodic();
     syncSWConfig();
   }
   if(path==='config.notify'){
     syncSWConfig();
-    if(val)ensureNotifyPermission().then(ok=>{if(ok){registerSW();syncPeriodic();}});
+    if(val)ensureNotifyPermission().then(ok=>{if(ok){registerSW();if(state.config.keepAlive)syncPeriodic();}});
     else unregisterPeriodic();
   }
   if(path==='config.keepAlive'){
+    /* 手动开启：立刻启动常驻前端调度；手动关闭：停止心跳、释放 Wake Lock、注销后台周期 */
+    if(val)startKeepAlive();else stopKeepAlive();
     syncSWConfig();
     if(val)syncPeriodic();else unregisterPeriodic();
   }
@@ -2661,6 +2751,8 @@ function bindEvents(){
   const syncSystemTheme=()=>{if(state.config.theme==='auto')applyAppearance();};
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){flushSave();syncSWConfig();return;}
+    /* 回到前台：Wake Lock 在页面隐藏时会被系统自动释放，需重新申请；心跳在后台仍持续运行 */
+    if(state.config.keepAlive)requestWakeLock();
     syncSWConfig();syncSystemTheme();reconcileBackground();reconcileAutoHangup();renderCurrent();
   });
   window.addEventListener('pageshow',syncSystemTheme);
@@ -2676,7 +2768,9 @@ function bindEvents(){
 function startSplash(){
   const sp=$('#splash');if(!sp)return;
   let done=false;
-  const end=()=>{if(done)return;done=true;sp.classList.add('hide');setTimeout(()=>sp.remove(),760);};
+  /* 开场动画淡出移除后，按当前主题恢复状态栏：深色开场用透明状态栏衔接顶部，
+     之后 light 主题回到浅底黑字，dark 主题保持透明，均保证状态栏文字清晰 */
+  const end=()=>{if(done)return;done=true;sp.classList.add('hide');setTimeout(()=>{sp.remove();applyAppearance();},760);};
   sp.addEventListener('click',end);
   setTimeout(end,2500);
 }
