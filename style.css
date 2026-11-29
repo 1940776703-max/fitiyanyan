@@ -170,6 +170,13 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
   border-radius:50%;background:var(--text);border:1px solid var(--bg);
 }
 #letter-tab-badge[hidden]{display:none}
+/* 底栏「对话」未读计数角标：与对话列表每条的 contact-badge 同款，数字提醒 */
+#conv-tab-badge{
+  position:absolute;top:-5px;right:-8px;min-width:15px;height:15px;padding:0 3px;
+  border-radius:8px;background:var(--text);color:var(--bg);border:1px solid var(--bg);
+  font-size:8px;font-weight:600;line-height:13px;text-align:center;letter-spacing:0;
+}
+#conv-tab-badge[hidden]{display:none}
 
 /* ---------- letters ---------- */
 .letter-scroll{padding-bottom:48px}
@@ -310,7 +317,10 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
   max-width:100%;padding:2px 12px;text-align:center;color:var(--muted);font-size:10px;line-height:1.5;letter-spacing:.04em;
 }
 .msg.call-end .ts{font-size:9px;opacity:.72}
-.poke-body{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:5px 9px;border-radius:14px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);font-size:11px;letter-spacing:.02em;line-height:1}
+/* 拍一拍文案：胶囊宽度随内容收缩，图标与文字作为一组在胶囊内水平居中；时间戳移到胶囊下方 meta 行，
+   不再以 opacity:0 的形式占位把文案挤向左侧。 */
+.poke-body{display:inline-flex;width:max-content;max-width:100%;align-items:center;justify-content:center;gap:6px;padding:5px 9px;border-radius:14px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);font-size:11px;letter-spacing:.02em;line-height:1}
+.msg.poke .meta{justify-content:center}
 .poke-body svg{opacity:.7;flex:none;display:block;align-self:center}
 .poke-body>span{line-height:1;display:inline-flex;align-items:center}
 .msg.poke.ignored .poke-body{border-style:dashed;color:var(--muted)}
@@ -341,12 +351,14 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
   font-size:10px;color:var(--muted);
 }
 .chip-btn svg{width:13px;height:13px}
+/* 正在输入提示：输入栏上方独立一行，透明底、无边框/阴影、不拦截触摸；头像/文字/圆点动画保留 */
 .typing{
-  align-self:flex-start;display:flex;align-items:center;gap:8px;
-  margin:0 0 8px 12px;padding:6px 11px 6px 7px;
-  border-radius:18px;background:var(--surface-2);border:1px solid var(--line);
-  box-shadow:0 2px 8px rgba(0,0,0,.04);
+  flex:none;display:flex;align-items:center;gap:8px;
+  margin:0 12px 4px;padding:0;
+  border-radius:0;background:transparent;border:0;
+  box-shadow:none;
   font-size:11px;color:var(--muted);letter-spacing:.04em;
+  pointer-events:none;
 }
 .typing[hidden]{display:none}
 .typing .avatar{width:22px;height:22px;font-size:9px;flex:none;border-radius:50%;overflow:hidden;display:grid;place-items:center;border:1px solid var(--line)}
@@ -520,7 +532,9 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .cal-cell.sel{border-color:var(--accent);background:var(--surface-2)}
 .cal-num{font-size:14px;line-height:1.1}
 .cal-lunar{font-size:8px;color:var(--muted);line-height:1.1;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.cal-emoji{position:absolute;top:1px;right:2px;font-size:11px;line-height:1}
+/* 用户与系统的最新心情贴纸并排显示在格子右上角；各自只有一条时只显示一个 */
+.cal-emojis{position:absolute;top:1px;right:2px;display:flex;align-items:center;line-height:1;pointer-events:none}
+.cal-emoji{font-size:10px;line-height:1}
 .diary-panel{margin:6px 16px 0;border-top:1px solid var(--line);padding-top:12px}
 .diary-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
 .diary-date{font-size:13px;letter-spacing:.04em}

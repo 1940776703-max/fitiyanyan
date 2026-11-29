@@ -43,6 +43,8 @@ const DEFAULT_DIARY_STATUSES=Object.freeze(['开心','心动','平静','想念',
 /* 用户侧每日固定最多可更换 5 次（1-5 次由用户自己决定用几次，用完即止不补足）；
    系统侧每天随机写 1-5 条（完全随机，不强制写满 5 条、没满也不补），两侧展示容量统一为 5 */
 const DIARY_CHANGE_MIN=1,DIARY_CHANGE_MAX=5;
+/* 系统写小记的最小间隔：距上一条系统记录不足 3 小时不再写入，跨天同样生效 */
+const DIARY_MIN_GAP_MIN=180,DIARY_MIN_GAP_MS=DIARY_MIN_GAP_MIN*60*1000;
 /* 信件：系统回信延迟 12-24 小时，纯随机无权重；每封回信从「字卡库/灵感拾取/拼字卡」三源中以等概率逐条抽取 10-20 条，纯文字无图片。
    letterUnread 统计未读的系统回信数（用户信不计），打开该信往来页时清零；底栏与单封仅用小圆点提示，不计数。 */
 const LETTER_REPLY_MIN_MS=12*60*60*1000,LETTER_REPLY_MAX_MS=24*60*60*1000;
@@ -226,6 +228,31 @@ function monthCells(y,m){
 }
 /* 每日心情可更换次数：1-5 纯随机；生成后写入当日记录，之后固定不再变 */
 function diaryQuota(){return DIARY_CHANGE_MIN+Math.floor(Math.random()*(DIARY_CHANGE_MAX-DIARY_CHANGE_MIN+1));}
+/* 生成当天 1-5 个写入时刻：把 24 小时等分为 quota 段，每段内纯随机取一点。
+   段长足够容纳 3 小时间隔，因此任意相邻两时刻至少相隔 DIARY_MIN_GAP_MIN 分钟，
+   不会再出现「11:38 / 11:39」这种紧贴的记录。 */
+function makeDiarySlots(n){
+  const count=Math.max(DIARY_CHANGE_MIN,Math.min(DIARY_CHANGE_MAX,Number(n)||DIARY_CHANGE_MIN));
+  const step=Math.floor(1440/count),jitter=Math.max(0,step-DIARY_MIN_GAP_MIN);
+  const out=[];
+  for(let i=0;i<count;i++)out.push(i*step+Math.floor(Math.random()*(jitter+1)));
+  return out;
+}
+function diarySlotsValid(slots,quota){
+  if(!Array.isArray(slots)||slots.length!==quota)return false;
+  const s=slots.slice().sort((a,b)=>a-b);
+  return s.every((m,i)=>m>=0&&m<1440&&(i===0||m-s[i-1]>=DIARY_MIN_GAP_MIN));
+}
+/* 最近一条系统小记的时间戳（跨天查找），用于强制最小间隔 */
+function lastSystemDiaryTs(){
+  let last=0;
+  const days=(state&&state.diary)||{};
+  Object.keys(days).forEach(k=>{
+    const entries=(days[k]||{}).entries||[];
+    entries.forEach(e=>{const ts=e&&e.who==='other'?Number(e.ts):0;if(ts>last)last=ts;});
+  });
+  return last;
+}
 
 /* --------------------------------------------------------------- defaults */
 const ACCENTS=['#8c8c8c','#6b7280','#5f8f83','#7c83b8','#b08d57','#9a7b95'];
@@ -420,7 +447,9 @@ function normalize(s){
         text:String(e.text==null?'':e.text).trim().slice(0,500),
         ts:Number(e.ts)||Date.now()
       })):[];
-      const slots=Array.isArray(day.slots)?day.slots.filter(n=>Number(n)>=0&&Number(n)<1440).map(n=>Number(n)).slice(0,DIARY_CHANGE_MAX):[];
+      const rawSlots=Array.isArray(day.slots)?day.slots.filter(n=>Number(n)>=0&&Number(n)<1440).map(n=>Number(n)).slice(0,DIARY_CHANGE_MAX):[];
+      /* 旧数据里可能残留挨得过近的时刻（如 11:38/11:39），一次性重排为满足 3 小时间隔的时刻 */
+      const slots=diarySlotsValid(rawSlots,quota)?rawSlots.slice().sort((a,b)=>a-b):makeDiarySlots(quota);
       out.diary[k]={quota:quota,slots:slots,entries:entries};
     });
   }
@@ -514,6 +543,7 @@ function bumpUnread(convId){
   const viewing=ui.screen==='chat'&&ui.convId===conv.id&&!document.hidden;
   if(!viewing)conv.unread=(Number(conv.unread)||0)+1;
   saveState();
+  updateConvTabBadge();
   /* 无条件刷新列表预览（含时间、角标），并保留滚动位置，避免列表跳动 */
   const scroller=$('#screen-conversations .scroll-area');
   const pos=scroller?scroller.scrollTop:0;
@@ -522,8 +552,8 @@ function bumpUnread(convId){
   if(next)next.scrollTop=pos;
 }
 function clearUnread(convId){
-  const conv=convById(convId);if(!conv||!conv.unread)return;
-  conv.unread=0;saveState();
+  const conv=convById(convId);if(!conv||!conv.unread){updateConvTabBadge();return;}
+  conv.unread=0;saveState();updateConvTabBadge();
 }
 function convMessages(conv){const c=conv||activeConv();return c&&Array.isArray(c.messages)?c.messages:[];}
 function syncConfigToConv(conv){
@@ -939,6 +969,8 @@ function writeSystemDiary(key){
   key=key||todayKey();
   const day=diaryDay(key);
   if(otherDiaryCount(key)>=day.quota)return false;
+  /* 硬间隔：距上一条系统记录不足 3 小时一律不写，定时器/回前台补写/跨天都同样受约束 */
+  if(Date.now()-lastSystemDiaryTs()<DIARY_MIN_GAP_MS)return false;
   const statuses=(state.diaryStatuses&&state.diaryStatuses.length)?state.diaryStatuses:clone(DEFAULT_DIARY_STATUSES);
   day.entries.push({
     id:uid(),who:'other',
@@ -950,22 +982,24 @@ function writeSystemDiary(key){
   if(ui.screen==='calendar')renderCalendar();
   return true;
 }
-/* 系统全天调度：每天为「对方」区随机安排 1-5 次写入时刻，均匀散布在 24 小时内；
-   到点即写，回前台时由 reconcileBackground 对账补写，弱化后台节流影响 */
+/* 系统全天调度：每天为「对方」区随机安排 1-5 次写入时刻，分段散布在 24 小时内且相邻至少相隔 3 小时；
+   写入前再做一次 3 小时硬校验（跨天同样生效），到点即写，回前台由 reconcileBackground 对账补写 */
+function ensureDiarySlots(day){
+  if(!diarySlotsValid(day.slots,day.quota))day.slots=makeDiarySlots(day.quota);
+  else day.slots=day.slots.slice().sort((a,b)=>a-b);
+}
 function scheduleDiaryWrites(){
   clearTimeout(ui.diaryTimer);ui.diaryTimer=null;ui.diaryNextAt=0;
   const key=todayKey(),day=diaryDay(key);
   const need=day.quota-otherDiaryCount(key);
   if(need<=0)return;
-  if(!Array.isArray(day.slots))day.slots=[];
-  while(day.slots.length<day.quota){
-    const hh=Math.floor(Math.random()*24),mm=Math.floor(Math.random()*60);
-    day.slots.push(hh*60+mm);
-  }
+  ensureDiarySlots(day);
   const now=new Date();const nowMin=now.getHours()*60+now.getMinutes();
   const future=day.slots.filter(min=>min>nowMin).sort((a,b)=>a-b);
   if(!future.length)return;/* 今日剩余时刻已过，等 reconcile 补写，不再空转定时器 */
-  const next=new Date(now.getFullYear(),now.getMonth(),now.getDate(),Math.floor(future[0]/60),future[0]%60,0).getTime();
+  const slotAt=new Date(now.getFullYear(),now.getMonth(),now.getDate(),Math.floor(future[0]/60),future[0]%60,0).getTime();
+  /* 距上一条系统记录不足 3 小时时，定时器顺延到允许写入的最早时刻 */
+  const next=Math.max(slotAt,lastSystemDiaryTs()+DIARY_MIN_GAP_MS);
   ui.diaryNextAt=next;
   ui.diaryTimer=setTimeout(()=>{
     ui.diaryTimer=null;ui.diaryNextAt=0;
@@ -976,12 +1010,8 @@ function scheduleDiaryWrites(){
 function reconcileDiary(){
   const key=todayKey(),day=diaryDay(key);
   const now=new Date(),nowMin=now.getHours()*60+now.getMinutes();
-  if(!Array.isArray(day.slots))day.slots=[];
-  while(day.slots.length<day.quota){
-    const hh=Math.floor(Math.random()*24),mm=Math.floor(Math.random()*60);
-    day.slots.push(hh*60+mm);
-  }
-  /* 已到点的时刻补写，但每条记录仍受当天额度上限约束，不会超额 */
+  ensureDiarySlots(day);
+  /* 已到点的时刻补写；3 小时间隔（writeSystemDiary 内）与当天额度共同约束，不会密写也不会超额 */
   day.slots.forEach(min=>{if(min<=nowMin)writeSystemDiary(key);});
   scheduleDiaryWrites();
 }
@@ -995,7 +1025,7 @@ function ensureNotifyPermission(){
 function registerSW(){
   if(!('serviceWorker' in navigator))return Promise.resolve(null);
   if(swReg)return Promise.resolve(swReg);
-  return navigator.serviceWorker.register('./sw.js?v=47',{scope:'./'})
+  return navigator.serviceWorker.register('./sw.js?v=53',{scope:'./'})
     .then(reg=>{swReg=reg;syncSWConfig();syncPeriodic();return reg;})
     .catch(()=>null);
 }
@@ -1760,8 +1790,13 @@ const TABS=[['conversations','对话','chat'],['cards','字卡','cards'],['calen
 const SCREENS=['conversations','chat','cards','inspiration','calendar','letters','settings'];
 function buildScreens(){
   $('#app').innerHTML=SCREENS.map(n=>'<section class="screen '+(n==='chat'?'chat-screen':'')+'" id="screen-'+n+'"></section>').join('');
-  $('.device').insertAdjacentHTML('beforeend','<nav class="tabbar" id="tabbar">'+TABS.map(t=>'<button class="tab" data-act="nav" data-screen="'+t[0]+'">'+(t[0]==='letters'?'<span class="tab-icon-wrap">'+ic(t[2],20)+'<span class="tab-badge" id="letter-tab-badge"></span></span>':ic(t[2],20))+'<span>'+t[1]+'</span></button>').join('')+'</nav>');
-  updateLetterBadge();
+  const tabIcon=t=>{
+    if(t[0]==='letters')return '<span class="tab-icon-wrap">'+ic(t[2],20)+'<span class="tab-badge" id="letter-tab-badge"></span></span>';
+    if(t[0]==='conversations')return '<span class="tab-icon-wrap">'+ic(t[2],20)+'<span class="tab-badge count" id="conv-tab-badge"></span></span>';
+    return ic(t[2],20);
+  };
+  $('.device').insertAdjacentHTML('beforeend','<nav class="tabbar" id="tabbar">'+TABS.map(t=>'<button class="tab" data-act="nav" data-screen="'+t[0]+'">'+tabIcon(t)+'<span>'+t[1]+'</span></button>').join('')+'</nav>');
+  updateLetterBadge();updateConvTabBadge();
 }
 function topbar(title,extra){
   return '<header class="topbar"><button class="icon-btn" data-act="back">'+ic('back',22)+'</button><div class="top-title">'+esc(title)+'</div><div class="top-actions">'+(extra||'')+'</div></header>';
@@ -1826,13 +1861,15 @@ function messageHTML(m){
     return '<div class="msg call-end" data-msg="'+m.id+'"><span>'+esc(m.text)+'</span><span class="ts">'+fmtTime(m.ts)+'</span></div>';
   }
   if(m.type==='ignored'){
-    return '<div class="msg poke ignored'+(peek?' peek':'')+'" data-msg="'+m.id+'">'+
-      bubbleWrapHTML('<div class="poke-body">'+ic('block',13)+'<span>'+esc(m.text)+'</span><span class="ts">'+fmtTime(m.ts)+'</span></div>',m)+
+    return '<div class="msg poke ignored'+(peek?' peek':'')+(c.showTimestamp?' show-ts':'')+'" data-msg="'+m.id+'">'+
+      bubbleWrapHTML('<div class="poke-body">'+ic('block',13)+'<span>'+esc(m.text)+'</span></div>',m)+
+      '<div class="meta"><span class="ts">'+fmtTime(m.ts)+'</span></div>'+
     '</div>';
   }
   if(m.type==='poke'){
-    return '<div class="msg poke'+(peek?' peek':'')+'" data-msg="'+m.id+'">'+
-      bubbleWrapHTML('<div class="poke-body">'+ic('sparkle',14)+'<span>'+esc(m.text)+'</span><span class="ts">'+fmtTime(m.ts)+'</span></div>',m)+
+    return '<div class="msg poke'+(peek?' peek':'')+(c.showTimestamp?' show-ts':'')+'" data-msg="'+m.id+'">'+
+      bubbleWrapHTML('<div class="poke-body">'+ic('sparkle',14)+'<span>'+esc(m.text)+'</span></div>',m)+
+      '<div class="meta"><span class="ts">'+fmtTime(m.ts)+'</span></div>'+
     '</div>';
   }
   if(m.type==='quiz'&&m.quiz){
@@ -1886,19 +1923,21 @@ function renderChat(keepScroll){
   const reactionChip=reactionIds.length?'<button class="quiz-locate reaction-locate" data-act="reaction-locate">'+(lastReactionEmoji?'<span class="locate-emoji">'+esc(lastReactionEmoji)+'</span>':'')+'<span>表情回应'+(reactionIds.length>1?' ×'+reactionIds.length:'')+'</span></button>':'';
   const topExtra=(showLocate?'<button class="quiz-locate" data-act="quiz-locate">'+ic('at',15)+'<span>问卷已回复</span></button>':'')+reactionChip+
     '<button class="icon-btn" data-act="chat-menu">'+ic('more',20)+'</button>';
+  /* 正在输入提示恢复为输入栏上方的独立一行，透明底、无边框/阴影、不拦截触摸 */
+  const typingBar='<div class="typing" id="typing-bar" '+(ui.typing?'':'hidden')+'>'+
+      avatarHTML(typingAvatar,typingName,typingColor,22)+
+      '<span class="typing-text">'+esc(ui.typingText||'正在输入')+'</span>'+
+      '<span class="dots"><i></i><i></i><i></i></span>'+
+    '</div>';
   $('#screen-chat').innerHTML=
     topbar(title,topExtra)+
     '<div class="chat-scroll" id="chat-scroll"><div class="chat-canvas" id="chat-bg">'+
       (list||'<div class="empty-chat">'+ic('chat',56)+'<p>等待对话</p></div>')+
     '</div></div>'+
-    '<div class="typing" id="typing-bar" '+(ui.typing?'':'hidden')+'>'+
-      avatarHTML(typingAvatar,typingName,typingColor,22)+
-      '<span class="typing-text">'+esc(ui.typingText||'正在输入')+'</span>'+
-      '<span class="dots"><i></i><i></i><i></i></span>'+
-    '</div>'+
     (ui.quoteTarget&&ui.quoteTarget.convId===(conv&&conv.id)?
       '<div class="quote-compose">'+ic('quote',14)+'<span class="quote-compose-text">'+esc(ui.quoteTarget.text)+'</span>'+
         '<button class="icon-btn" data-act="quote-cancel" aria-label="取消引用">'+ic('close',16)+'</button></div>':'')+
+    typingBar+
     (ui.call&&!ui.call.mini?'<footer class="composer calling-composer">'+ic(ui.call.mode==='video'?'video':'phone',18)+'<span>通话中，无法发送消息</span>'+
         '<button class="plus-btn" data-act="call-restore" aria-label="返回通话">'+ic('expand',20)+'</button></footer>':
       ui.recording?recordingHTML():
@@ -2005,13 +2044,20 @@ function renderCalendar(){
     if(!c.day)return '<span class="cal-cell empty"></span>';
     const day=state.diary&&state.diary[c.key];
     const entries=day&&day.entries?day.entries:[];
-    const emo=entries.length?esc(entries[entries.length-1].emoji):'';
+    /* 日历格子同时展示自己与系统的最新心情贴纸：各自按时间取最新的一条，互不影响 */
+    let selfEmo='',otherEmo='',selfTs=-1,otherTs=-1;
+    entries.forEach(e=>{
+      if(!e||!e.emoji)return;
+      const ts=Number(e.ts)||0;
+      if(e.who==='self'&&ts>=selfTs){selfTs=ts;selfEmo=e.emoji;}
+      else if(e.who==='other'&&ts>=otherTs){otherTs=ts;otherEmo=e.emoji;}
+    });
     const isToday=c.key===tk,isSel=c.key===sel;
     const label=dayLabel(y,m,c.day);
     return '<button class="cal-cell'+(isToday?' today':'')+(isSel?' sel':'')+'" data-act="cal-day" data-key="'+c.key+'">'+
       '<span class="cal-num">'+c.day+'</span>'+
       '<span class="cal-lunar">'+esc(label)+'</span>'+
-      (emo?'<span class="cal-emoji">'+emo+'</span>':'')+
+      ((selfEmo||otherEmo)?'<span class="cal-emojis">'+(selfEmo?'<span class="cal-emoji self">'+esc(selfEmo)+'</span>':'')+(otherEmo?'<span class="cal-emoji other">'+esc(otherEmo)+'</span>':'')+'</span>':'')+
     '</button>';
   }).join('');
   const selDate=parseKey(sel);
@@ -2273,6 +2319,17 @@ function updateLetterBadge(){
   const n=Math.max(0,Number(state.letterUnread)||0);
   b.textContent='';b.hidden=n<=0;
 }
+/* 底栏「对话」角标：所有单聊未读数之和，与对话列表每条的角标使用同一份 conv.unread。
+   显示数字计数（>99 显示 99+），无未读时隐藏；任意页面收到消息都即时刷新。 */
+function convUnreadTotal(){
+  return (state.conversations||[]).reduce((n,c)=>n+(c.type==='group'?0:Math.max(0,Number(c&&c.unread)||0)),0);
+}
+function updateConvTabBadge(){
+  const b=$('#conv-tab-badge');if(!b)return;
+  const n=convUnreadTotal();
+  b.textContent=n>99?'99+':(n>0?String(n):'');
+  b.hidden=n<=0;
+}
 function recountLetterUnread(){state.letterUnread=(state.letters||[]).filter(l=>l.role==='system'&&!l.read).length;updateLetterBadge();}
 /* 回信条数：10-20 条之间纯随机（含两端），不做任何权重 */
 function letterReplyCount(){return LETTER_REPLY_MIN_COUNT+Math.floor(Math.random()*(LETTER_REPLY_MAX_COUNT-LETTER_REPLY_MIN_COUNT+1));}
@@ -2471,7 +2528,7 @@ function renderLetters(){
     '</div>';
 }
 function renderScreen(name){
-  updateLetterBadge();
+  updateLetterBadge();updateConvTabBadge();
   if(name!=='chat'&&ui.recording){
     const r=ui.recording;r.send=false;stopVoiceRecording();
     ui.recording=null;renderChat(true);
