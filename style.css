@@ -358,6 +358,9 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
   max-width:100%;padding:2px 12px;text-align:center;color:var(--muted);font-size:10px;line-height:1.5;letter-spacing:.04em;
 }
 .msg.call-end .ts{font-size:9px;opacity:.72}
+/* 时间分割线：两段时间线之间的时间标签，只占自身高度，不参与消息气泡对齐 */
+.chat-divider{display:flex;align-items:center;justify-content:center;gap:10px;margin:4px 0 0;color:var(--muted);font-size:10px;letter-spacing:.08em;opacity:.8}
+.chat-divider:before,.chat-divider:after{content:"";display:block;height:1px;flex:1;max-width:84px;background:var(--line)}
 /* 拍一拍文案：胶囊宽度随内容收缩，图标与文字作为一组在胶囊内水平居中；时间戳移到胶囊下方 meta 行，
    不再以 opacity:0 的形式占位把文案挤向左侧。 */
 .poke-body{display:inline-flex;width:max-content;max-width:100%;align-items:center;justify-content:center;gap:6px;padding:5px 9px;border-radius:14px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);font-size:11px;letter-spacing:.02em;line-height:1}

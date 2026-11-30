@@ -16,9 +16,9 @@ const STICKER_GROUP='表情包',EMOJI_GROUP='emoji',POKE_GROUP='拍一拍文案'
 const DEFAULT_WORDS=['嗯','好','哈哈','知道了','稍等','可以','好的','收到','是的','不是','谢谢','对不起','没关系','在吗','来了','马上','明白了','辛苦了','不错','加油'];
 /* 拼字默认词库：用户可自行添加、修改、删除，数量不限。
    词库实际数据保存在 state.spellWords，此处仅为首次初始化与数据迁移的默认值。 */
-const DEFAULT_SPELL_WORDS=Array.from(new Set(('你不开心了吗,别难过了,我喜欢你,我爱你,在努力,正在适应,系统在抢话,没有不理你,别讨厌我,感觉还可以,感觉不太行,正在忙,准备休息,哥哥,你的好哥哥,宝宝,我的好宝宝,宝贝老婆,今天吃饭了吗,今天喝水了吗,真棒乖乖,奖励你亲亲,哥哥想你了,怎么还不陪我,想和你贴贴,早点睡觉,我现在很生气,我现在很难过,宝宝很聪明,天气怎么样,感觉很满意,在等你消息,我想想怎么回答,不太好回答,要注意休息,你是小猪吧,宝宝加油,问题会解决,很可爱,很喜欢').split(',')));
+const DEFAULT_SPELL_WORDS=Array.from(new Set(('我喜欢你,我爱你,在努力,正在适应,系统在抢话,没有不理你,别讨厌我,感觉还可以,感觉不太行,正在忙,我在,不在,别担心,在尽力,宝宝,宝贝老婆,今天吃饭了吗,今天喝水了吗,真棒乖乖,奖励你亲亲,怎么还不陪我,想和你贴贴,宝宝很聪明,感觉很满意,在等你消息,我想想怎么回答,很可爱,很喜欢').split(',')));
 /* 默认词库迁移（一次性）：v24 95 词 → v26 103 词 → v32 删内置二字词 → v33 增删指定自带词；迁移后打标记，之后词库完全由用户编辑 */
-const SPELL_LIB_VERSION=4;
+const SPELL_LIB_VERSION=7;
 const SPELL_LIB_DELETE='你们,他们,清楚,事情,加入,电话,认识,记得,信息,办法,地方,生活,手机,朋友,时间,聊天'.split(',');
 const SPELL_LIB_ADD='哥哥,老公,想要,知道,你要做什么,你想做什么,你是怎么想的,你不开心了吗,别难过了,我喜欢你,我爱你,在努力,连接,正在适应,系统在抢话,没有不理你,别讨厌我,感觉还可以,感觉不太行,我在,不在,正在忙,准备休息'.split(',');
 /* v3 一次性删除：原 103 词默认库里的全部 87 个内置二字词语。仅按固定名单清理，用户自行添加的二字词不受影响 */
@@ -27,14 +27,19 @@ const SPELL_LIB_TWO_CHAR='宝宝,真棒,真乖,想你,爱你,感动,贴贴,正�
    按固定名单操作，不触碰用户自行添加的同名词；添加时去重，不会覆盖用户改过的词。 */
 const SPELL_LIB_DELETE_V4='你要做什么,你想做什么,你是怎么想的'.split(',');
 const SPELL_LIB_ADD_V4='哥哥,你的好哥哥,宝宝,我的好宝宝,宝贝老婆,今天吃饭了吗,今天喝水了吗,真棒乖乖,奖励你亲亲,哥哥想你了,怎么还不陪我,想和你贴贴,早点睡觉,我现在很生气,我现在很难过,宝宝很聪明,天气怎么样,感觉很满意,在等你消息,我想想怎么回答,不太好回答,要注意休息,你是小猪吧,宝宝加油,问题会解决,很可爱,很喜欢'.split(',');
+/* v5 一次性删除：从默认词库去掉用户指定的 12 个自带词。仅按固定名单清理，用户自行添加的同名词保留。 */
+const SPELL_LIB_DELETE_V5='哥哥,你的好哥哥,你不开心了吗,别难过了,准备休息,哥哥想你了,我现在很生气,不太好回答,要注意休息,你是小猪吧,宝宝加油,问题会解决'.split(',');
+/* v6 一次性删除：再去掉用户指定的 4 个自带词。仅按固定名单清理，用户自行添加的同名词保留。 */
+const SPELL_LIB_DELETE_V6='早点睡觉,我现在很难过,天气怎么样,我的好宝宝'.split(',');
+/* v7 一次性补入：加入用户指定的 4 个自带词（我在/不在/别担心/在尽力）。放在全部旧迁移之后执行，
+   避免「我在/不在」被 v3 的二字词删除名单清掉；已有同名词不重复补入。 */
+const SPELL_LIB_ADD_V7='我在,不在,别担心,在尽力'.split(',');
 const EMOJI_TEXTS=Array.from(new Set([
   /* 表情与情绪 */
-  '😀','😃','😄','😁','😆','😅','😂','🤣','😊','🙂','🙃','😉','😍','🥰','😘','😗','😙','😚','🤗','🤩','😬','🤪','😜','😝','🤭','😌','😇','🥺','😔','😢','😭','😤','😠','😡','🤬','🤯','😳','🥵','🥶','😱','😨','😰','😥','😓','🤔','🤨','😐','😑','😶','😏','😒','🙄','🤐','🤥','😪','😴','🤤','😷','🤒','🤕','🤢','🤮','🤧','🥴','😵','🤠','🥳','😎','🤓','🧐','😕','🙁','😖','😞','😟','😩','😫','🥱','😮','😯','😲',
-  /* 心形 */
-  '❤️','🧡','💛','💚','💙','💜','🖤','🤍','🤎','💔','💕','💞','💓','💗','💖','💘','💝','💟','❣️','♥️'
+  '😀','😃','😄','😁','😆','😅','😂','🤣','😊','🙂','🙃','😉','😍','🥰','😘','😗','😙','😚','🤗','🤩','😬','🤪','😜','😝','🤭','😌','😇','🥺','😔','😢','😭','😤','😠','😡','🤬','🤯','😳','🥵','🥶','😱','😨','😰','😥','😓','🤔','🤨','😐','😑','😶','😏','😒','🙄','🤐','🤥','😪','😴','🤤','😷','🤒','🤕','🤧','🥴','😵','🤠','🥳','😎','🤓','🧐','😕','🙁','😖','😞','😟','😩','😫','🥱','😮','😯','😲',
 ]));
-/* 上一版补充过、现已移除的 emoji；normalize 时据此清理老数据里非表情情绪/心形的字卡 */
-const LEGACY_EMOJI_TEXTS='👋 🤚 🖐 ✋ 🖖 👌 🤏 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 🙌 👏 🙏 💪 🤝 👀 💋 👄 👅 👦 👧 👨 👩 🧑 👴 👵 👶 🧒 👮 👷 🎅 🤶 🧙 🧛 🧟 🧞 🧝 👼 😈 👿 💀 👻 🤖 🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🦆 🦉 🦇 🐺 🐗 🐴 🦄 🐝 🐛 🐜 🕷 🐢 🐙 🐠 🐟 🐬 🐳 🐋 🦈 🐊 🐆 🦓 🦌 🦕 🐍 🦖 🐚 🌱 🌿 🍀 🌵 🌴 🌳 🌲 🌸 🌺 🌻 🌼 🌷 🍁 🍂 🍃 🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🫐 🍒 🍑 🥭 🍍 🥥 🥝 🍅 🍆 🥑 🥦 🥕 🌽 🌶 🥒 🍄 🥔 🍞 🧀 🥚 🍳 🥞 🧇 🥐 🥯 🍕 🍔 🍟 🌭 🥪 🥗 🍝 🍜 🍲 🍛 🍣 🍱 🍤 🍙 🍚 ☕ 🍵 🧃 🥤 🍺 🍷 🍻 🥂 🍾 🍦 🍪 🍫 🍬 🍭 🍰 🎂 🍮 🍯 🍿 🧂 ⚽ 🏀 🏈 ⚾ 🎾 🏐 🏓 🏸 🏒 🏑 🏉 🎱 🎯 🎮 🎲 🎨 🎭 🎤 🎧 🎼 🎵 🎶 🎬 🎥 📷 📸 📹 🏆 🥇 🥈 🥉 🏅 🎖 🏊 🏄 🚴 🏃 🚶 🧘 🏋 🚣 🏇 ⛷ 🏂 🪂 🤺 🥋 🥊 🎣 🧗 🚵 🏌 ⛳ 🚗 🚕 🚌 🏎 🚑 🚒 🚓 🚔 🚨 🚲 🛵 🏍 🚂 🚆 🚇 🚊 ✈️ 🛫 🛬 🚀 🛸 🚁 ⛵ 🚤 🛶 🚢 ⚓ 🚉 🗺 🧭 🏔 ⛰ 🌋 🏖 🏝 🏜 🏙 🌆 🌃 🌌 🌍 🌎 🌏 🗽 🗼 🏰 🏯 🛕 ⛪ 🕌 🏠 🏡 🏢 🏥 🏫 🏦 🏛 ⛺ 🏕 💡 🔦 🕯 📱 💻 ⌨ 🖥 🖨 📺 📻 🎙 ⏰ ⏳ ⌛ ⌚ 📅 📆 🗓 📌 📍 📎 ✂️ 📏 📐 📝 ✏️ 🖊 🖌 📚 📖 📜 📃 📄 📋 📁 📂 🗂 🗄 🔒 🔓 🔑 🔐 🔏 📔 📕 📗 📘 📙 📓 📒 🧾 💰 💴 💵 💶 💳 💸 💎 🏧 📈 📉 💹 ⚖️ 🔧 🔨 ⚙️ 🛠 🔩 🔗 ⛓ 🧲 🔬 🔭 🧪 🧬 🔮 🪄 🎩 👑 💍 💐 🎁 🎈 🎊 🏷 🎫 🎟 🧧 🧨 🧯 🧹 🧺 🧻 🧼 🧽 🚮 ♻️ ⚠️ 🚫 ⛔ ✅ ❌ ❗ ❓ 💯 ‼️ ⁉️ 🔅 🔆 ♨️ 💧 🔥 🌊 ❄️ 🌤 ⛅ 🌥 ☁️ 🌧 ⛈ 🌩 🌨 🌀 🌪 🌫 🌬 ☂️ ☃️ ⛄ ⚡ 🔋 🔌 ✨ ⭐ 🌠 ☄️ 🌈 🌙 🌛 🌜 ☀️ ♠️ ♦️ ♣️ 🃏 🎴 🀄 ✳️ ✴️ ❇️ 🔱 ⚜️ 🕊 🏳 🏴 🇨🇳 🇺🇸 🇯🇵 🇰🇷 🇬🇧 🇫🇷 🇩🇪 🇮🇹 🇪🇸 🇨🇦 🇦🇺 🇧🇷 🇮🇳 🇷🇺'.split(' ');
+/* 已移除的 emoji；normalize 时据此清理老数据中的对应字卡（v97 起含心形整组，v98 起含 🤢 🤮） */
+const LEGACY_EMOJI_TEXTS='👋 🤚 🖐 ✋ 🖖 👌 🤏 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 🙌 👏 🙏 💪 🤝 👀 💋 👄 👅 👦 👧 👨 👩 🧑 👴 👵 👶 🧒 👮 👷 🎅 🤶 🧙 🧛 🧟 🧞 🧝 👼 😈 👿 💀 👻 🤖 🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🦆 🦉 🦇 🐺 🐗 🐴 🦄 🐝 🐛 🐜 🕷 🐢 🐙 🐠 🐟 🐬 🐳 🐋 🦈 🐊 🐆 🦓 🦌 🦕 🐍 🦖 🐚 🌱 🌿 🍀 🌵 🌴 🌳 🌲 🌸 🌺 🌻 🌼 🌷 🍁 🍂 🍃 🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🫐 🍒 🍑 🥭 🍍 🥥 🥝 🍅 🍆 🥑 🥦 🥕 🌽 🌶 🥒 🍄 🥔 🍞 🧀 🥚 🍳 🥞 🧇 🥐 🥯 🍕 🍔 🍟 🌭 🥪 🥗 🍝 🍜 🍲 🍛 🍣 🍱 🍤 🍙 🍚 ☕ 🍵 🧃 🥤 🍺 🍷 🍻 🥂 🍾 🍦 🍪 🍫 🍬 🍭 🍰 🎂 🍮 🍯 🍿 🧂 ⚽ 🏀 🏈 ⚾ 🎾 🏐 🏓 🏸 🏒 🏑 🏉 🎱 🎯 🎮 🎲 🎨 🎭 🎤 🎧 🎼 🎵 🎶 🎬 🎥 📷 📸 📹 🏆 🥇 🥈 🥉 🏅 🎖 🏊 🏄 🚴 🏃 🚶 🧘 🏋 🚣 🏇 ⛷ 🏂 🪂 🤺 🥋 🥊 🎣 🧗 🚵 🏌 ⛳ 🚗 🚕 🚌 🏎 🚑 🚒 🚓 🚔 🚨 🚲 🛵 🏍 🚂 🚆 🚇 🚊 ✈️ 🛫 🛬 🚀 🛸 🚁 ⛵ 🚤 🛶 🚢 ⚓ 🚉 🗺 🧭 🏔 ⛰ 🌋 🏖 🏝 🏜 🏙 🌆 🌃 🌌 🌍 🌎 🌏 🗽 🗼 🏰 🏯 🛕 ⛪ 🕌 🏠 🏡 🏢 🏥 🏫 🏦 🏛 ⛺ 🏕 💡 🔦 🕯 📱 💻 ⌨ 🖥 🖨 📺 📻 🎙 ⏰ ⏳ ⌛ ⌚ 📅 📆 🗓 📌 📍 📎 ✂️ 📏 📐 📝 ✏️ 🖊 🖌 📚 📖 📜 📃 📄 📋 📁 📂 🗂 🗄 🔒 🔓 🔑 🔐 🔏 📔 📕 📗 📘 📙 📓 📒 🧾 💰 💴 💵 💶 💳 💸 💎 🏧 📈 📉 💹 ⚖️ 🔧 🔨 ⚙️ 🛠 🔩 🔗 ⛓ 🧲 🔬 🔭 🧪 🧬 🔮 🪄 🎩 👑 💍 💐 🎁 🎈 🎊 🏷 🎫 🎟 🧧 🧨 🧯 🧹 🧺 🧻 🧼 🧽 🚮 ♻️ ⚠️ 🚫 ⛔ ✅ ❌ ❗ ❓ 💯 ‼️ ⁉️ 🔅 🔆 ♨️ 💧 🔥 🌊 ❄️ 🌤 ⛅ 🌥 ☁️ 🌧 ⛈ 🌩 🌨 🌀 🌪 🌫 🌬 ☂️ ☃️ ⛄ ⚡ 🔋 🔌 ✨ ⭐ 🌠 ☄️ 🌈 🌙 🌛 🌜 ☀️ ♠️ ♦️ ♣️ 🃏 🎴 🀄 ✳️ ✴️ ❇️ 🔱 ⚜️ 🕊 🏳 🏴 🇨🇳 🇺🇸 🇯🇵 🇰🇷 🇬🇧 🇫🇷 🇩🇪 🇮🇹 🇪🇸 🇨🇦 🇦🇺 🇧🇷 🇮🇳 🇷🇺 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 💕 💞 💓 💗 💖 💘 💝 💟 ❣️ ♥️ 🤢 🤮'.split(' ');
 /* 情绪反应面板固定这 8 个，与字卡库/灵感拾取中用户新增的 emoji 完全无关 */
 const REACTION_EMOJIS=Object.freeze(['😀','😂','🥰','😎','🤔','😭','👍','🎉']);
 /* 日历小记：心情贴纸固定 8 个 emoji（不可增改），心情状态默认 12 种（用户可自行添加，添加后系统共用） */
@@ -264,6 +269,7 @@ function makeDefaults(){
   return {
     v:3,
     groups:[{name:'默认',blocked:false},{name:STICKER_GROUP,blocked:false},{name:EMOJI_GROUP,blocked:false},{name:POKE_GROUP,blocked:false}],
+    defaultGroupRemoved:false,  /* 用户在分组管理中主动删除「默认」分组后记住，后续不再自动补回 */
     cards:DEFAULT_WORDS.map((t,i)=>({id:uid(),text:t,image:null,group:'默认',createdAt:now-i,blocked:false}))
       .concat(EMOJI_TEXTS.map((t,i)=>({id:uid(),text:t,image:null,group:EMOJI_GROUP,createdAt:now-100-i,blocked:false})))
       .concat(POKE_TEXTS.map((t,i)=>({id:uid(),text:t,image:null,group:POKE_GROUP,createdAt:now-200-i,blocked:false}))),
@@ -349,11 +355,25 @@ function normalize(s){
     out.spellWords=out.spellWords.filter(w=>SPELL_LIB_DELETE_V4.indexOf(w)<0);
     SPELL_LIB_ADD_V4.forEach(w=>{if(out.spellWords.indexOf(w)<0)out.spellWords.push(w);});
   }
+  /* v99/v5：从默认词库去掉指定的 12 个自带词；放在 v4 补回之后，确保被 v4 重新补入的词也会被清掉。用户自行添加的同名词按名单一并清理（一次性）。 */
+  if(spellVer<5)out.spellWords=out.spellWords.filter(w=>SPELL_LIB_DELETE_V5.indexOf(w)<0);
+  /* v100/v6：再去掉指定的 4 个自带词（早点睡觉/我现在很难过/天气怎么样/我的好宝宝），同样在 v4 补回之后执行。 */
+  if(spellVer<6)out.spellWords=out.spellWords.filter(w=>SPELL_LIB_DELETE_V6.indexOf(w)<0);
+  /* v102/v7：补入指定的 4 个自带词；放在所有旧迁移最后，避免「我在/不在」被 v3 二字词删除名单清掉。 */
+  if(spellVer<7)SPELL_LIB_ADD_V7.forEach(w=>{if(out.spellWords.indexOf(w)<0)out.spellWords.push(w);});
   out.spellLibVersion=SPELL_LIB_VERSION;
+  /* v95：用户主动删除「默认」分组后不再自动补回该分组及其默认词卡。
+     三个特殊分组（表情包/emoji/拍一拍）为固定模块，仍按原逻辑始终保留。
+     若保存的数据里已存在「默认」分组，说明用户之后又主动重建了它，恢复正常补回机制。 */
+  out.defaultGroupRemoved=!!s.defaultGroupRemoved;
+  if(out.defaultGroupRemoved&&Array.isArray(s.groups)&&s.groups.some(g=>g&&g.name==='默认'))out.defaultGroupRemoved=false;
   out.groups=Array.isArray(s.groups)&&s.groups.length?s.groups.filter(g=>g&&g.name).map(g=>({name:String(g.name),blocked:!!g.blocked})):clone(d.groups);
+  if(out.defaultGroupRemoved)out.groups=out.groups.filter(g=>g.name!=='默认');
   [STICKER_GROUP,EMOJI_GROUP,POKE_GROUP].forEach(name=>{if(!out.groups.some(g=>g.name===name))out.groups.push({name:name,blocked:false});});
   [['默认',DEFAULT_WORDS],[EMOJI_GROUP,EMOJI_TEXTS],[POKE_GROUP,POKE_TEXTS]].forEach(pair=>{
-    const g=pair[0],has=new Set(out.cards.filter(c=>c.group===g).map(c=>c.text));
+    const g=pair[0];
+    if(g==='默认'&&out.defaultGroupRemoved)return;
+    const has=new Set(out.cards.filter(c=>c.group===g).map(c=>c.text));
     pair[1].forEach((t,i)=>{if(!has.has(t))out.cards.push({id:uid(),text:t,image:null,group:g,createdAt:Date.now()-200-i,blocked:false});});
   });
   out.cards.forEach(c=>{if(c.group===STICKER_GROUP&&!c.image&&EMOJI_TEXTS.indexOf(c.text)>=0)c.group=EMOJI_GROUP;});
@@ -361,6 +381,7 @@ function normalize(s){
   delete out.config.soundRandom;
   delete out.config.soundList;
   out.config.proactiveMin=Math.max(0,Number(out.config.proactiveMin)||0);
+  delete out.config.silentRestartMin;/* v106：沉默重启功能已移除，清理旧配置 */
   out.config.lastProactiveAt=Math.max(0,Number(out.config.lastProactiveAt)||0);
   /* v37：后台保活默认关闭，必须由用户手动开启；只有显式 true 才保留开启状态 */
   out.config.keepAlive=out.config.keepAlive===true;
@@ -368,7 +389,7 @@ function normalize(s){
   /* 已读不回概率固定 15%，忽略历史数据中用户自设值 */
   out.config.ignoreRate=IGNORE_RATE;
   out.config.spellEnabled=!!out.config.spellEnabled;
-  if(['2-3','3-4'].indexOf(out.config.spellCount)<0)out.config.spellCount='2-3';
+  if(['1-2','2-3','3-4'].indexOf(out.config.spellCount)<0)out.config.spellCount='2-3';
   if(['text','check'].indexOf(out.config.readMode)<0)out.config.readMode='text';
   delete out.config.readText;
   if(['auto','light','dark'].indexOf(out.config.theme)<0)out.config.theme='auto';
@@ -401,8 +422,8 @@ function normalize(s){
   out.messages=[];
   const groupConv=out.conversations.find(c=>c.type==='group');
   if(groupConv)out.config.members=groupConv.members||[];
-  out.cards.forEach(c=>{if(!out.groups.some(g=>g.name===c.group))out.groups.push({name:c.group,blocked:false});});
-  if(!out.groups.length)out.groups=[{name:'默认',blocked:false}];
+  out.cards.forEach(c=>{if(out.defaultGroupRemoved&&c.group==='默认')return;if(!out.groups.some(g=>g.name===c.group))out.groups.push({name:c.group,blocked:false});});
+  if(!out.groups.length)out.groups=[{name:out.defaultGroupRemoved?STICKER_GROUP:'默认',blocked:false}];
   out.reactionUnread={};
   if(s.reactionUnread&&typeof s.reactionUnread==='object'){
     Object.keys(s.reactionUnread).forEach(cid=>{
@@ -691,6 +712,10 @@ function cardsTXT(){
 function systemPrefersDark(){
   try{return window.matchMedia('(prefers-color-scheme: dark)').matches;}catch(e){return false;}
 }
+/* 页面实例启动时的系统主题，整个生命周期内固定不变。saveNav 始终写这个值，不再每次实时读取：
+   Android 切换深浅会重建 Activity，销毁前 visibilitychange/滚动仍可能再次调用 saveNav，
+   若那时读到的是「新主题」就会污染快照 sysDark，导致重建后对比一致、rebuild 判定失败。 */
+const BOOT_DARK=systemPrefersDark();
 /* 导航现场快照：Android 把 PWA 作为独立应用安装后，切换系统深浅模式会触发 uiMode 配置变更，
    系统重建 Activity 导致页面整页重载（网页端无法阻止）。这里把当前页面/会话/滚动位置与
    当时的系统主题一起记到 localStorage；下次启动若发现系统主题与快照不一致，即判定为
@@ -723,7 +748,7 @@ function saveNav(patch){
       screen:ui.screen||cur.screen||'conversations',
       convId:ui.convId||cur.convId||null,
       scroll:typeof (patch&&patch.scroll)==='number'?patch.scroll:(sc?sc.scrollTop:(typeof cur.scroll==='number'?cur.scroll:0)),
-      sysDark:systemPrefersDark(),
+      sysDark:BOOT_DARK,
       ts:Date.now()
     };
     if(patch)Object.keys(patch).forEach(k=>{if(k!=='scroll')data[k]=patch[k];});
@@ -882,7 +907,7 @@ function finalizeVoice(r){
       const msg={id:uid(),role:'user',text:'语音消息',ts:Date.now(),received:true,read:false,memberId:null,quote:null,audio:String(reader.result),duration:dur};
       convMessages(conv).push(msg);
       maybeSystemReaction(msg.id,conv.id);
-      const draftEl=$('#draft');if(draftEl)draftEl.value='';
+      const draftEl=$('#draft');if(draftEl){draftEl.value='';if(!ui.draftComposing)autoGrow(draftEl);}
       ui.draft='';saveState();playSendSound();triggerReply(false,conv.id);renderChat();
       const d=$('#draft');if(d)try{d.focus();}catch(e){}
     };
@@ -962,10 +987,10 @@ function cardPool(){
   const parts=cardPoolParts();
   return parts.cards.concat(parts.insp);
 }
-// 拼字：按用户选择的 2-3 / 3-4 随机决定字词个数，再从用户可编辑词库中完全随机不重复抽取，无任何概率权重
+// 拼字：按用户选择的 1-2 / 2-3 / 3-4 随机决定词段个数，再从用户可编辑词库中完全随机不重复抽取，无任何概率权重
 function spellText(){
   const pool=(state.spellWords&&state.spellWords.length)?state.spellWords:DEFAULT_SPELL_WORDS;
-  const range=state.config.spellCount==='3-4'?[3,4]:[2,3];
+  const range=state.config.spellCount==='1-2'?[1,2]:(state.config.spellCount==='3-4'?[3,4]:[2,3]);
   const n=range[0]+Math.floor(Math.random()*(range[1]-range[0]+1));
   const used=new Set(),parts=[];
   while(parts.length<n){
@@ -978,7 +1003,7 @@ function spellText(){
   return parts.join(SEPS[Math.floor(Math.random()*SEPS.length)]);
 }
 /* 系统消息来源：表情包不再逐条 50% 抽取，而是整次回复先按 STICKER_REPLY_RATE（20%）判定命中；
-   命中时只发 1 张表情包作为独立消息，其余仍按文字类规则抽取。连句三档 20/45/35 × 20% = 4%/9%/7%。
+   命中时只发 1 张表情包作为独立消息，其余仍按文字类规则抽取。连句三档 25/45/30 × 20% = 5%/9%/6%。
    文字类在「拼字开启且字卡/灵感池还有未用条目」时按 字卡30% / 灵感30% / 拼字30% / 完全随机10% 抽取：
    完全随机 = 未用字卡、灵感条目与一条拼字结果按条目等概率抽；某类为空时该 30% 并入这个 10% 分支。
    拼字关闭仍按字卡+灵感合并池条数占比抽；池耗尽后拼字开启则 100% 转拼字。
@@ -1177,7 +1202,7 @@ function ensureNotifyPermission(){
 function registerSW(){
   if(!('serviceWorker' in navigator))return Promise.resolve(null);
   if(swReg)return Promise.resolve(swReg);
-  return navigator.serviceWorker.register('./sw.js?v=93',{scope:'./'})
+  return navigator.serviceWorker.register('./sw.js?v=106',{scope:'./'})
     .then(reg=>{swReg=reg;syncSWConfig();syncPeriodic();return reg;})
     .catch(()=>null);
 }
@@ -1512,12 +1537,12 @@ function triggerReply(force,convId){
     finishReply(!!force,conv.id);
   },delay);
 }
-// 消息条数只由「连句发送」决定：关闭=1条；开启时 1~5 条各 20%，系统随机决定，每条内容都是一条独立消息，不在一条消息内拼接多张字卡
-// 拼字只影响单条消息的来源，不参与条数：拼字开+连句关=1条，来源按字卡30%/灵感30%/拼字30%/完全随机10%；拼字开+连句开=条数同样按 1~5 条各 20%；连句开+拼字关=仅字卡/灵感
+// 消息条数只由「连句发送」决定：关闭=1条；开启时 1条25% / 2条45% / 3条30%，系统随机决定，每条内容都是一条独立消息，不在一条消息内拼接多张字卡
+// 拼字只影响单条消息的来源，不参与条数：拼字开+连句关=1条，来源按字卡30%/灵感30%/拼字30%/完全随机10%；拼字开+连句开=条数同样按 1条25%/2条45%/3条30%；连句开+拼字关=仅字卡/灵感
 function replyCount(){
   if(!state.config.joinSentences)return 1;
   const r=Math.random()*100;
-  return r<20?1:(r<40?2:(r<60?3:(r<80?4:5)));
+  return r<25?1:(r<70?2:3);
 }
 /* 连句发送：每条独立消息之间间隔 1~10 秒（含端点）随机，第一条立即发出 */
 const REPLY_GAP_MIN_MS=1000;
@@ -1540,8 +1565,8 @@ function finishReply(force,convId){
     /* 拍一拍只是额外一条，不占用本次回复：后面继续按 replyCount 发文字，最后一条落地时统一 stopTyping */
   }
   const count=replyCount();
-  /* 表情包整体回复率 20%：先定条数（1~5 条各 20%），再按 20% 判定是否命中；
-     命中时只发 1 张表情包，故五档的无条件概率分别为 4% / 4% / 4% / 4% / 4%，合计 20%。 */
+  /* 表情包整体回复率 20%：先定条数（1条25% / 2条45% / 3条30%），再按 20% 判定是否命中；
+     命中时只发 1 张表情包，故三档的无条件概率分别为 5% / 9% / 6%，合计 20%。 */
   const stickerHit=stickerPool().length>0&&Math.random()*100<STICKER_REPLY_RATE;
   const contents=pickReplyContents(count,stickerHit);
   let quote=null,quoteId=null;
@@ -1754,7 +1779,7 @@ function addUserMessage(text,convId){
   captureInspiration(text);
   maybeSystemReaction(msg.id,conv.id);
   ui.quoteTarget=null;ui.peek.clear();
-  const old=$('#draft');if(old)old.value='';
+  const old=$('#draft');if(old){old.value='';if(!ui.draftComposing)autoGrow(old);}
   ui.draft='';saveState();renderChat();
   triggerReply(false,conv.id);
   const d=$('#draft');if(d)try{d.focus();}catch(e){}
@@ -2194,13 +2219,30 @@ function chatStreamHTML(list,quoteHTML,typingBar){
       (list||'<div class="empty-chat">'+ic('chat',56)+'<p>等待对话</p></div>')+
     '</div></div>'+quoteHTML+typingBar;
 }
+/* v106：时间分割线——相邻消息间隔 ≥30 分钟时在渲染层插入一行时间标签，
+   不改动消息数组、计数、引用、导出与通知 */
+function chatListHTML(list){
+  const arr=Array.isArray(list)?list:[];
+  const gap=30*60000;
+  let out='',prev=null;
+  arr.forEach(m=>{
+    if(prev&&(Number(m.ts)||0)-(Number(prev.ts)||0)>=gap){
+      const d=new Date(Number(m.ts)||0);
+      const label=(d.getMonth()+1)+'月'+d.getDate()+'日 '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+      out+='<div class="chat-divider" role="separator" aria-label="时间分割线"><span>'+label+'</span></div>';
+    }
+    out+=messageHTML(m);
+    prev=m;
+  });
+  return out;
+}
 function renderChat(keepScroll){
   const scroller=$('#chat-scroll');const pos=keepScroll&&scroller?scroller.scrollTop:null;
   const oldDraft=$('#draft');if(oldDraft)ui.draft=oldDraft.value;
   if(ui.quoteTarget&&ui.quoteTarget.convId!==ui.convId)ui.quoteTarget=null;
   const c=state.config,conv=activeConv();
   const title=conv?(conv.type==='group'?(conv.name||'群聊')+' · '+((conv.members||[]).length||0):(conv.name||'对话')):'对话';
-  const list=convMessages(conv).map(messageHTML).join('');
+  const list=chatListHTML(convMessages(conv));
   let typingAvatar=null,typingName='对方',typingColor='#8c8c8c';
   if(conv){
     if(conv.type==='group'){
@@ -2249,6 +2291,8 @@ function renderChat(keepScroll){
     else host.insertAdjacentHTML('afterbegin',stream);
     /* 组合中不回写 value、不改高度，避免候选词被清除、首字母残留 */
     if(oldDraft.value!==(ui.draft||''))oldDraft.value=ui.draft||'';
+    /* 每次重渲染都按当前内容重算高度：发送后草稿清空时必须缩回单行，避免输入框残留多行高度变得很宽/很高 */
+    if(!ui.draftComposing)autoGrow(oldDraft);
     if(wasFocused){oldDraft.focus();try{oldDraft.setSelectionRange(ss,se);}catch(e){}}
   }else{
     host.innerHTML=topHTML+stream+composerFooterHTML()+plusPanelHTML();
@@ -2468,7 +2512,7 @@ function quoteRateRow(){
 }
 function spellCountRow(){
   if(!state.config.spellEnabled)return '<div class="row rate-row dim locked" data-act="spell-count-locked"><span>拼字数量</span><span class="rate-off">关闭</span></div>';
-  const opts=[['2-3','2-3 字'],['3-4','3-4 字']];
+  const opts=[['1-2','1-2 段'],['2-3','2-3 段'],['3-4','3-4 段']];
   const btns=opts.map(x=>'<button class="rate-btn'+(state.config.spellCount===x[0]?' active':'')+'" data-act="spell-count" data-val="'+x[0]+'">'+x[1]+'</button>').join('');
   return '<div class="row rate-row"><span>拼字数量</span><span class="rate-toggle">'+btns+'</span></div>';
 }
@@ -2508,10 +2552,6 @@ function renderSettings(){
   const c=state.config;
   const seg=[['auto','跟随系统'],['light','浅色'],['dark','深色']].map(v=>'<button class="seg-item '+(c.theme===v[0]?'active':'')+'" data-act="theme-set" data-val="'+v[0]+'">'+v[1]+'</button>').join('');
   $('#screen-settings').innerHTML=topbar('设置')+'<div class="scroll-area">'+
-    '<div class="section"><h2 class="section-title">桌 面</h2><div class="panel">'+
-      '<div class="row"><span>安装到桌面</span><span class="bg-actions"><button class="mini-btn primary" data-act="install-app">'+ic('download',14)+'安装</button></span></div>'+
-      '<div class="join-hint">Android Chrome 点右上角 ⋮ →「安装应用」；iPhone 用 Safari 分享 →「添加到主屏幕」。也可点上方按钮一键安装</div>'+
-    '</div></div>'+
     '<div class="section"><h2 class="section-title">回 复</h2><div class="panel">'+
       delayRangeRow('回复等待最短时间','config.delayMin','config.delayMinUnit')+
       delayRangeRow('回复等待最长时间','config.delayMax','config.delayMaxUnit')+
@@ -2522,9 +2562,9 @@ function renderSettings(){
       toggleRow('引用回复','config.quoteReply')+
       quoteRateRow()+
       toggleRow('连句发送','config.joinSentences')+
-      '<div class="join-hint">关闭时仅发送 1 条消息；开启后系统随机发送 1–5 条独立消息，每种条数各 20%；表情包作为独立消息整体概率 20%（五档内分别 4% / 4% / 4% / 4% / 4%），命中时只发 1 张</div>'+
+      '<div class="join-hint">关闭时仅发送 1 条消息；开启后系统随机发送 1–3 条独立消息，1 条 25% / 2 条 45% / 3 条 30%；表情包作为独立消息整体概率 20%（三档内分别 5% / 9% / 6%），命中时只发 1 张</div>'+
       toggleRow('拼字发送','config.spellEnabled')+
-      '<div class="join-hint">开启后，每条消息按字卡 30%、灵感拾取 30%、拼字 30%、完全随机 10% 抽取（完全随机从所有可用内容中按条目等概率抽）；连句关闭时发送 1 条，连句开启时条数同样按 1–5 条各 20% 随机；拼字字词由系统随机选取，人为无法操控</div>'+
+      '<div class="join-hint">开启后，每条消息按字卡 30%、灵感拾取 30%、拼字 30%、完全随机 10% 抽取（完全随机从所有可用内容中按条目等概率抽）；连句关闭时发送 1 条，连句开启时条数同样按 1 条 25% / 2 条 45% / 3 条 30% 随机；拼字字词由系统随机选取，人为无法操控</div>'+
       spellCountRow()+
     '</div></div>'+
     '<div class="section"><h2 class="section-title">主 动</h2><div class="panel">'+
@@ -2850,7 +2890,9 @@ function renderScreen(name){
     ui.recording=null;renderChat(true);
   }
   if(name!=='chat'&&ui.plusOpen)ui.plusOpen=false;
-  if(name==='chat')clearUnread(ui.convId);
+  if(name==='chat'){
+    clearUnread(ui.convId);
+  }
   ui.screen=name;
   $$('.screen').forEach(s=>s.classList.toggle('active',s.id==='screen-'+name));
   ensureTabbar();
@@ -3142,7 +3184,7 @@ const ACTIONS={
   'confirm-yes':()=>{const f=ui.pendingConfirm;ui.pendingConfirm=null;closeModal();if(f)f();},
   'quote-rate':t=>{state.config.quoteRate=Number(t.dataset.val)||100;saveState();renderCurrent();},
   'quote-rate-locked':()=>alertBox('引用回复功能未打开','请先打开「引用回复」开关，再调整概率。'),
-  'spell-count':t=>{state.config.spellCount=t.dataset.val==='3-4'?'3-4':'2-3';saveState();renderCurrent();},
+  'spell-count':t=>{state.config.spellCount=['1-2','2-3','3-4'].indexOf(t.dataset.val)>=0?t.dataset.val:'2-3';saveState();renderCurrent();},
   'spell-count-locked':()=>alertBox('拼字发送未打开','请先打开「拼字发送」开关，再选择拼字数量。'),
   'read-mode':t=>{state.config.readMode=t.dataset.val==='check'?'check':'text';saveState();renderCurrent();},
   'read-mode-locked':()=>alertBox('显示已读未打开','请先打开「显示已读」开关，再选择已读样式。'),
@@ -3487,7 +3529,9 @@ const ACTIONS={
     const box=$('.modal-card'),input=$('[data-role=new-group]',box),v=input?input.value.trim():'';
     if(!v){toast('请输入名称');return;}
     if(state.groups.some(g=>g.name===v)){toast('分组已存在');return;}
-    state.groups.push({name:v,blocked:false});saveState();renderCurrent();
+    state.groups.push({name:v,blocked:false});
+    if(v==='默认')state.defaultGroupRemoved=false;  /* 用户主动重建默认分组，恢复正常补回机制 */
+    saveState();renderCurrent();
     showModal(groupManagerHTML());toast('分组已创建');
   },
   'group-rename':t=>{
@@ -3504,6 +3548,7 @@ const ACTIONS={
     if(state.groups.some(g=>g.name===v)){toast('分组已存在');return;}
     const g=state.groups.find(x=>x.name===old);if(g)g.name=v;
     state.cards.forEach(c=>{if(c.group===old)c.group=v;});
+    if(v==='默认')state.defaultGroupRemoved=false;  /* 重命名回默认分组，恢复正常补回机制 */
     if(ui.cardGroup===old)ui.cardGroup=v;
     saveState();renderCurrent();showModal(groupManagerHTML());toast('已重命名');
   },
@@ -3516,7 +3561,7 @@ const ACTIONS={
     confirmBox('删除分组','「'+name+'」及其字卡将被删除，确定继续？',()=>{
       state.groups=state.groups.filter(g=>g.name!==name);
       state.cards=state.cards.filter(c=>c.group!==name);
-      if(!state.groups.length)state.groups=[{name:'默认',blocked:false}];
+      if(name==='默认')state.defaultGroupRemoved=true;  /* 记住用户主动删除，后续加载不再补回 */
       if(ui.cardGroup===name)ui.cardGroup='全部';
       saveState();renderCurrent();toast('已删除分组');
     });
