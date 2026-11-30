@@ -393,6 +393,9 @@ function normalize(s){
   if(['text','check'].indexOf(out.config.readMode)<0)out.config.readMode='text';
   delete out.config.readText;
   if(['auto','light','dark'].indexOf(out.config.theme)<0)out.config.theme='auto';
+  /* v108：安卓安装为独立应用后锁定手动主题——不允许「跟随系统」。
+     旧数据里的 auto 在这里迁移为当前系统主题对应的固定值，避免升级后仍随系统跳变。 */
+  if(out.config.theme==='auto'&&androidStandalone())out.config.theme=systemPrefersDark()?'dark':'light';
   delete out.config.fontSize;
   delete out.config.fontBase;
   delete out.config.fontBubble;
@@ -711,6 +714,17 @@ function cardsTXT(){
 /* ------------------------------------------------------------- appearance */
 function systemPrefersDark(){
   try{return window.matchMedia('(prefers-color-scheme: dark)').matches;}catch(e){return false;}
+}
+/* v108：仅安卓独立应用（WebAPK/桌面快捷方式）锁定手动主题。
+   判定必须同时满足：UA 含 Android、以 standalone/fullscreen 显示、且不是 iOS（navigator.standalone 为 iOS）。
+   普通安卓浏览器标签页与所有 iOS 设备（含 iOS 主屏应用）均不命中，照旧可用「跟随系统」。 */
+function androidStandalone(){
+  try{
+    const ua=String(navigator.userAgent||'');
+    if(!/Android/i.test(ua)||navigator.standalone)return false;
+    const mq=window.matchMedia;
+    return !!(mq&&(mq('(display-mode: standalone)').matches||mq('(display-mode: fullscreen)').matches));
+  }catch(e){return false;}
 }
 /* 页面实例启动时的系统主题，整个生命周期内固定不变。saveNav 始终写这个值，不再每次实时读取：
    Android 切换深浅会重建 Activity，销毁前 visibilitychange/滚动仍可能再次调用 saveNav，
@@ -1202,7 +1216,7 @@ function ensureNotifyPermission(){
 function registerSW(){
   if(!('serviceWorker' in navigator))return Promise.resolve(null);
   if(swReg)return Promise.resolve(swReg);
-  return navigator.serviceWorker.register('./sw.js?v=106',{scope:'./'})
+  return navigator.serviceWorker.register('./sw.js?v=108',{scope:'./'})
     .then(reg=>{swReg=reg;syncSWConfig();syncPeriodic();return reg;})
     .catch(()=>null);
 }
@@ -2082,10 +2096,25 @@ function buildScreens(){
    每次渲染/回到前台都校正一次：缺节点则补建，hide-tabs 严格由 ui.screen 决定，选中态对齐当前页。 */
 function ensureTabbar(){
   const dev=$('.device');if(!dev)return;
-  if(!$('#tabbar'))dev.insertAdjacentHTML('beforeend',tabbarHTML());
-  const chat=ui.screen==='chat';
+  /* v107：以实际激活的页面节点为准。真机重建后 ui.screen 可能与 DOM 不同步，
+     若仍按 ui.screen 判断，会出现列表页正常显示但底栏被误隐藏。 */
+  const active=document.querySelector('.screen.active');
+  const screen=active?active.id.replace(/^screen-/,'') : ui.screen;
+  const chat=screen==='chat';
+  /* 个别机型重建后 --tabh 内联/继承值丢失，底栏只剩安全区高度：补一个固定兜底值 */
+  try{
+    const root=document.documentElement;
+    const v=parseFloat(getComputedStyle(root).getPropertyValue('--tabh'));
+    if(!v||v<40)root.style.setProperty('--tabh','60px');
+  }catch(e){}
+  let bar=$('#tabbar');
+  if(!bar||!dev.contains(bar)){dev.insertAdjacentHTML('beforeend',tabbarHTML());bar=$('#tabbar');}
   document.body.classList.toggle('hide-tabs',chat);
-  const tabName=chat?'conversations':(ui.screen==='inspiration'?'cards':ui.screen);
+  /* 非聊天页若底栏高度塌陷（按钮不可见），重建节点恢复 */
+  if(bar&&!chat){
+    try{if(bar.offsetHeight<40){bar.remove();dev.insertAdjacentHTML('beforeend',tabbarHTML());bar=$('#tabbar');}}catch(e){}
+  }
+  const tabName=chat?'conversations':(screen==='inspiration'?'cards':screen);
   $$('.tab').forEach(t=>t.classList.toggle('active',t.dataset.screen===tabName));
   updateLetterBadge();updateConvTabBadge();
 }
@@ -2550,7 +2579,9 @@ function renderBubblePreview(){
 }
 function renderSettings(){
   const c=state.config;
-  const seg=[['auto','跟随系统'],['light','浅色'],['dark','深色']].map(v=>'<button class="seg-item '+(c.theme===v[0]?'active':'')+'" data-act="theme-set" data-val="'+v[0]+'">'+v[1]+'</button>').join('');
+  /* v108：安卓独立应用内不提供「跟随系统」，主题只能用浅色/深色手动切换 */
+  const themeOpts=[['auto','跟随系统'],['light','浅色'],['dark','深色']].filter(v=>!(androidStandalone()&&v[0]==='auto'));
+  const seg=themeOpts.map(v=>'<button class="seg-item '+(c.theme===v[0]?'active':'')+'" data-act="theme-set" data-val="'+v[0]+'">'+v[1]+'</button>').join('');
   $('#screen-settings').innerHTML=topbar('设置')+'<div class="scroll-area">'+
     '<div class="section"><h2 class="section-title">回 复</h2><div class="panel">'+
       delayRangeRow('回复等待最短时间','config.delayMin','config.delayMinUnit')+
@@ -2582,7 +2613,9 @@ function renderSettings(){
       toggleRow('发送音效','config.soundEnabled')+
     '</div></div>'+
     '<div class="section"><h2 class="section-title">外 观</h2>'+
-      '<div class="panel"><div class="field"><div class="seg">'+seg+'</div></div></div>'+
+      '<div class="panel"><div class="field"><div class="seg">'+seg+'</div></div>'+
+        (androidStandalone()?'<div class="join-hint">安卓应用内固定手动切换，不跟随系统深浅；iOS 与网页版不受影响</div>':'')+
+      '</div>'+
       '<div class="panel" style="margin-top:10px">'+
         toggleRow('显示名称','config.showName')+toggleRow('显示头像','config.showAvatar')+toggleRow('始终显示时间戳','config.showTimestamp')+toggleRow('显示已读','config.showRead')+
         readModeRow()+
@@ -3567,7 +3600,7 @@ const ACTIONS={
     });
   },
   'card-group-manage':()=>showModal(groupManagerHTML()),
-  'theme-set':t=>{state.config.theme=t.dataset.val;saveState();applyAppearance();renderCurrent();},
+  'theme-set':t=>{const v=t.dataset.val;if(androidStandalone()&&v==='auto')return;state.config.theme=v;saveState();applyAppearance();renderCurrent();},
   'delay-unit':t=>{setPath(state,t.dataset.path,t.dataset.val);saveState();renderCurrent();},
   'bg-upload':()=>pickFile('image/*',async f=>{
     try{state.config.background=await readImage(f,1600);saveState();applyAppearance();renderCurrent();toast('背景已更新');}catch(e){toast('读取失败');}
@@ -3612,7 +3645,7 @@ const ACTIONS={
     });
   }).catch(()=>toast('读取失败'))),
   'reset-all':()=>confirmBox('重置所有数据','字卡、消息与全部设置将恢复初始状态，确定继续？',()=>{
-    clearRuntimeTimers();state=makeDefaults();ui.convId=state.conversations[0]&&state.conversations[0].id;ui.peek.clear();ui.selected.clear();ui.filter=TEXT_MODULE;ui.cardGroup='全部';ui.query='';ui.cssDraft=null;
+    clearRuntimeTimers();state=makeDefaults();if(androidStandalone())state.config.theme=systemPrefersDark()?'dark':'light';ui.convId=state.conversations[0]&&state.conversations[0].id;ui.peek.clear();ui.selected.clear();ui.filter=TEXT_MODULE;ui.cardGroup='全部';ui.query='';ui.cssDraft=null;
     flushSave();applyAppearance();reconcileBackground();syncSWConfig();go('conversations');toast('已重置');
   })
 };
@@ -3841,7 +3874,7 @@ function bindEvents(){
   window.addEventListener('resize',()=>{if(ui.call&&ui.call.mini)renderCall();});
   window.addEventListener('orientationchange',()=>{if(ui.call&&ui.call.mini)renderCall();});
   window.addEventListener('beforeunload',flushSave);
-  const syncSystemTheme=()=>{if(state.config.theme==='auto')applyAppearance();ensureTabbar();};
+  const syncSystemTheme=()=>{if(state.config.theme==='auto')applyAppearance();ensureTabbar();setTimeout(ensureTabbar,0);};
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){flushSave();syncSWConfig();return;}
     /* 回到前台：Wake Lock 在页面隐藏时会被系统自动释放，需重新申请；心跳在后台仍持续运行 */
@@ -3882,6 +3915,8 @@ async function init(){
   const rebuild=!!(themeFlag||document.documentElement.classList.contains('restore-mode')||
     (nav&&typeof nav.sysDark==='boolean'&&nav.sysDark!==systemPrefersDark()));
   state=await loadState();
+  /* v108：首次安装（无存档，makeDefaults 未经 normalize）在安卓独立应用里同样要锁定手动主题 */
+  if(state.config.theme==='auto'&&androidStandalone()){state.config.theme=systemPrefersDark()?'dark':'light';flushSave();}
   const restoredConv=rebuild&&convById(nav.convId)?nav.convId:null;
   ui.convId=restoredConv||(state.conversations[0]&&state.conversations[0].id);
   const nd=new Date();ui.calYear=nd.getFullYear();ui.calMonth=nd.getMonth()+1;ui.calDay=todayKey();
@@ -3907,6 +3942,10 @@ async function init(){
     document.documentElement.classList.remove('restore-mode');
     applyAppearance();
   }else startSplash();
+  /* v107：主题切换重建后布局在下一帧才稳定，补几次自愈确保底栏节点与显隐正确 */
+  ensureTabbar();
+  if(window.requestAnimationFrame)requestAnimationFrame(ensureTabbar);
+  setTimeout(ensureTabbar,300);
   /* 刷新快照为当前状态与系统主题，保证下次冷启动不会误判为主题重建。
      聊天页重建恢复时必须显式写回原滚动位置，否则会被 renderScreen 的贴底值覆盖。 */
   saveNav(restoreScroll!=null?{screen:screen,convId:ui.convId,scroll:restoreScroll}:{screen:screen,convId:ui.convId});

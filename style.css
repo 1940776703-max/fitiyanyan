@@ -108,6 +108,8 @@ svg{display:block;flex:none}
 .tabbar{
   position:absolute;left:0;right:0;bottom:0;z-index:40;
   height:calc(var(--tabh) + env(safe-area-inset-bottom));
+  /* v107：真机重建后个别机型 --tabh 丢失导致底栏只剩安全区高度，锁一个最小高度兜底 */
+  min-height:calc(var(--tabh) + env(safe-area-inset-bottom));
   padding-bottom:env(safe-area-inset-bottom);
   display:grid;grid-auto-flow:column;grid-auto-columns:1fr;
   background:var(--surface);border-top:1px solid var(--line);
