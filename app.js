@@ -700,6 +700,25 @@ function addCards(list){
   saveState();
   return {added:added,dup:dup};
 }
+/* v112：导入前先清掉「默认」组里与本次导入的具名分组内容重复的旧卡。
+   这些旧卡多为 v111「分组+内容」查重键下 customReplies 全集重复落地留下的，
+   默认组是兜底组、内容既已明确归组就不该在此再留一份。仅清理与本次导入内容
+   重合的项，不动用户其他历史数据。返回清理张数。 */
+function pruneDefaultBeforeImport(list){
+  const named=new Set();
+  (list||[]).forEach(c=>{
+    const g=String(c&&c.group||'').trim();
+    if(g&&g!=='默认')named.add(String((c&&c.image)||(c&&c.text)||'').trim().toLowerCase());
+  });
+  if(!named.size)return 0;
+  const before=state.cards.length;
+  state.cards=state.cards.filter(c=>{
+    const g=String(c.group||'').trim();
+    if(g!=='默认')return true;
+    return !named.has(String(c.image||c.text||'').trim().toLowerCase());
+  });
+  return before-state.cards.length;
+}
 function parseCardText(text){
   let group='默认';const out=[];
   String(text||'').split(/\r?\n/).forEach(line=>{
@@ -1248,7 +1267,7 @@ function ensureNotifyPermission(){
 function registerSW(){
   if(!('serviceWorker' in navigator))return Promise.resolve(null);
   if(swReg)return Promise.resolve(swReg);
-  return navigator.serviceWorker.register('./sw.js?v=111',{scope:'./'})
+  return navigator.serviceWorker.register('./sw.js?v=114',{scope:'./'})
     .then(reg=>{swReg=reg;syncSWConfig();syncPeriodic();return reg;})
     .catch(()=>null);
 }
@@ -1561,8 +1580,8 @@ function updateTyping(){
   bar.hidden=!ui.typing||(ui.typingConv&&ui.typingConv!==ui.convId);
   const sp=bar.querySelector('.typing-text');if(sp)sp.textContent=ui.typingText||'正在输入';
 }
-/* v109：输入状态与回复调度解耦。输入提示只由 replyPending / replyRunning 的生命周期决定，
-   切换会话、页面隐藏、重新渲染都不会让它卡住；到点后必定清除，不会超过用户设定时间。 */
+/* v114：输入状态与回复调度解耦。输入提示只由 replyPending / replyRunning 的生命周期决定，
+   切换会话、页面隐藏、重新渲染都不会让它卡住；连句批次里尚未发完时保持显示，整批发完必定清除。 */
 function stopTypingFor(convId){
   if(convId&&ui.typingConv&&ui.typingConv!==convId)return;
   clearTimeout(ui.typingTimer);ui.typingTimer=null;
@@ -1588,10 +1607,11 @@ function triggerReply(force,convId){
   if(hi<lo){const t=lo;lo=hi;hi=t;}
   const delay=(lo+Math.random()*(hi-lo))*1000;
   if(!force)showTypingFor(conv.id);
-  /* 硬截止：即使批量定时器被后台节流或异常吞掉，输入提示也不会无限/超时显示 */
+  /* 硬截止：即使批量定时器被后台节流或异常吞掉，输入提示也不会无限挂着。
+     v114：上限覆盖整批最多 3 条的两段最大间隔，实际发送进度会提前一步刷新为精确截止时间。 */
   if(!force){
     clearTimeout(ui.typingTimer);
-    const maxGap=(c.joinSentences?2:0)*REPLY_GAP_MAX_MS+500;
+    const maxGap=2*REPLY_GAP_MAX_MS+500;
     ui.typingTimer=setTimeout(()=>stopTypingFor(conv.id),delay+maxGap);
   }
   const item={force:!!force,convId:conv.id,at:Date.now()+delay,timer:null};
@@ -1661,7 +1681,7 @@ function finishReply(force,convId){
   if(!contents.length){release();return;}
   /* 每一条内容都是一条独立消息依次发出；句数概率即消息条数，不在一条消息里拼接多张字卡 */
   /* 第一条立即发出，其后每条与前一条间隔 1~10 秒随机、逐条累加；同一批间隔预先固定。
-     v109：不再被新回复取消——新回复进入队列，本批发完后才轮到它。 */
+     v114：不再被新回复取消——新回复进入队列，本批发完后才轮到它。 */
   const batch=[];
   ui.replyBatch=batch;
   let at=0;
@@ -1670,12 +1690,17 @@ function finishReply(force,convId){
     const h=setTimeout(()=>{
       const idx=batch.indexOf(h);if(idx>=0)batch.splice(idx,1);
       sendOne(item,i);
-      /* v109：输入提示只代表“对方在组织第一条回复”，第一条落地即结束，
-         不再因为连句间隔拖到最后一才消失（用户设定的等待时间才是它的上限） */
-      if(i===0)stopTypingFor(conv.id);
+      /* v114：连句期间持续显示“正在输入”，只有最后一条落地才结束；
+         每条落地时刷新一次兜底时间，防止页面节流导致提示卡住。 */
       if(i===contents.length-1){
         if(ui.replyBatch===batch)ui.replyBatch=[];
         release();
+      } else if(ui.typing&&ui.typingConv===conv.id){
+        clearTimeout(ui.typingTimer);
+        ui.typingTimer=setTimeout(()=>{
+          if(ui.replyRunning===conv.id&&ui.replyBatch.length)return;
+          stopTypingFor(conv.id);
+        },REPLY_GAP_MAX_MS+500);
       }
     },at);
     batch.push(h);
@@ -3149,33 +3174,47 @@ function parseImportJSON(data){
     return data.cards.map(c=>typeof c==='string'?{text:c,group:'默认'}:{text:c.text,group:c.group||'默认',image:c.image||null});
   }
   const out=[];
-  const push=(arr,group)=>{
-    if(!Array.isArray(arr))return;
-    arr.forEach(t=>{const s=String(t==null?'':t).trim();if(s)out.push({text:s,group:group});});
-  };
-  push(data.customReplies,'默认');
+  const norm=s=>String(s==null?'':s).trim();
+  /* v112：customReplies 常是「全部回复」的扁平全集，与 customReplyGroups / customPokes /
+     customEmojis 内容重叠。若照单全收进「默认」，再加上 v111 的「分组+内容」查重键，
+     同一句话就会在「默认」和它真实的分组里各存一份——表现为「导入后默认还多一份」。
+     做法：先把有明确归属（分组/拍一拍/emoji）的文本记入 owned，customReplies 命中的
+     一律不再重复进「默认」；真正无处归类的才落默认。 */
+  const owned=new Set();
   if(Array.isArray(data.customReplyGroups)){
     data.customReplyGroups.forEach(g=>{
       if(!g||!g.name||g.disabled)return;
-      push(g.items,String(g.name).trim()||'默认');
+      const gn=norm(g.name)||'默认';
+      if(Array.isArray(g.items))g.items.forEach(t=>{const s=norm(t);if(s){owned.add(s);out.push({text:s,group:gn});}});
     });
   }
-  push(data.customPokes,POKE_GROUP);
-  push(data.customEmojis,EMOJI_GROUP);
+  if(Array.isArray(data.customPokes))data.customPokes.forEach(t=>{const s=norm(t);if(s){owned.add(s);out.push({text:s,group:POKE_GROUP});}});
+  if(Array.isArray(data.customEmojis))data.customEmojis.forEach(t=>{const s=norm(t);if(s){owned.add(s);out.push({text:s,group:EMOJI_GROUP});}});
+  if(Array.isArray(data.customReplies))data.customReplies.forEach(t=>{const s=norm(t);if(s&&!owned.has(s))out.push({text:s,group:'默认'});});
   if(!out.length&&Array.isArray(data.cards)){
     data.cards.forEach(c=>out.push(typeof c==='string'?{text:c,group:'默认'}:{text:c.text,group:c.group||'默认',image:c.image||null}));
   }
   if(Array.isArray(data))data.forEach(c=>out.push(typeof c==='string'?{text:c,group:'默认'}:{text:c.text,group:c.group||'默认',image:c.image||null}));
-  /* 只接受字卡、拍一拍文案与 emoji；状态/签名/自我介绍等一律不导入 */
-  const ignored=new Set(['状态','个性签名','自我介绍','签名']);
-  return out.filter(c=>!ignored.has(String(c.group||'').trim()));
+  /* v113：移除旧的「按组名 ignored 过滤」。原逻辑把组名等于「状态/签名/自我介绍」
+     的项一律丢弃，但真实字卡文件里「状态」常是用户合法的字卡分组（如"在吗/忙吗/
+     刚睡醒"），会被整组误杀。真正的元数据字段（customStatuses/customMottos/
+     customIntros）本就没有被 push 进 out，无需再按组名过滤。 */
+  const kept=out;
+  /* v112 兜底：兜底组「默认」里凡是内容与某个具名分组相同的，一律剔除。
+     上面 owned 已处理 customReplies 扁平全集；这里再覆盖 cards 数组里
+     默认/具名分组同内容的情形，确保导入后不会多出一份默认。默认组是兜底组，
+     内容既然有明确分组归属，就不该在默认里再留一份。 */
+  const contentOf=c=>norm(c.image||c.text);
+  const named=new Set(kept.filter(c=>{const g=norm(c.group);return g&&g!=='默认';}).map(contentOf));
+  return kept.filter(c=>norm(c.group)!=='默认'||!named.has(contentOf(c)));
 }
 function doImportCardsTXT(file){
   file.text().then(txt=>{
     const list=parseCardText(txt);
     if(!list.length){toast('没有可导入的字卡');return;}
+    const pruned=pruneDefaultBeforeImport(list);
     const r=addCards(list);
-    renderCurrent();toast('TXT 导入 '+r.added+' 张'+(r.dup?' · 去重 '+r.dup+' 张':''));
+    renderCurrent();toast('TXT 导入 '+r.added+' 张'+(r.dup?' · 去重 '+r.dup+' 张':'')+(pruned?' · 清理默认重复 '+pruned+' 张':''));
   }).catch(()=>toast('读取失败'));
 }
 function doImportCardsJSON(file){
@@ -3184,8 +3223,9 @@ function doImportCardsJSON(file){
     try{data=JSON.parse(txt);}catch(e){toast('JSON 格式无效');return;}
     const list=parseImportJSON(data);
     if(!list||!list.length){toast('没有可导入的字卡');return;}
+    const pruned=pruneDefaultBeforeImport(list);
     const r=addCards(list);
-    renderCurrent();toast('JSON 导入 '+r.added+' 张'+(r.dup?' · 去重 '+r.dup+' 张':''));
+    renderCurrent();toast('JSON 导入 '+r.added+' 张'+(r.dup?' · 去重 '+r.dup+' 张':'')+(pruned?' · 清理默认重复 '+pruned+' 张':''));
   }).catch(()=>toast('读取失败'));
 }
 const ACTIONS={
