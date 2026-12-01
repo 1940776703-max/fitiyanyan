@@ -671,27 +671,31 @@ function ensureGroups(names){
     if(!state.groups.some(x=>x.name===g))state.groups.push({name:g,blocked:false});
   });
 }
-/* 字卡查重键：只按内容，不按分组。图片卡用图片数据本身，文字卡用文字；
-   这样同一段文字无论在哪个分组都只算一张，跨分组重复也能查出来。 */
+/* 字卡查重键：按「内容 + 分组」判定。
+   v111：旧逻辑只按内容查重且跨分组生效，导致同一句话无法在两个分组各存一份；
+   更严重的是——字卡若曾以错误分组（如全部落进「默认」）导入过，再用正确分组重新导入时
+   会被整批判重跳过，分组永远无法修正，表现为「都导入到默认、分组类目是空的」。
+   改为内容+分组后：同分组内依旧去重，跨分组互不影响，重新导入可正确落到各自分组。 */
 function cardDedupKey(c){
-  return String((c&&c.image)||(c&&c.text)||'').trim().toLowerCase();
+  const content=String((c&&c.image)||(c&&c.text)||'').trim().toLowerCase();
+  const group=String((c&&c.group)||'默认').trim()||'默认';
+  return group+'\u0000'+content;
 }
 function addCards(list){
   ensureGroups(list.map(x=>x.group));
-  /* 查重视图按内容建立，并记录每个内容第一次出现时所在的分组。
-     导入项若在任意分组已存在，直接判重跳过、保留原分组，不再落进「默认」造成翻倍。 */
-  const homeByKey=new Map();
-  state.cards.forEach(c=>{const k=cardDedupKey(c);if(k&&!homeByKey.has(k))homeByKey.set(k,c.group);});
-  const keys=new Set(homeByKey.keys());
+  /* 查重视图按「分组+内容」建立：同一内容在不同分组可各存一份，互不占掉对方的分组。 */
+  const keys=new Set();
+  state.cards.forEach(c=>{const k=cardDedupKey(c);if(k)keys.add(k);});
   let added=0,dup=0;
   list.forEach(item=>{
     const image=typeof item.image==='string'&&item.image?item.image:null;
-    const text=String(item.text||(image?'表情包':'')).trim(),group=String(item.group||'默认').trim()||'默认';
+    const text=String(item.text||(image?'表情包':'')).trim();
+    const group=String(item.group||'默认').trim()||'默认';
     if(!text&&!image)return;
-    const k=cardDedupKey({image:image,text:text});
+    const k=cardDedupKey({image:image,text:text,group:group});
     if(keys.has(k)){dup++;return;}
-    keys.add(k);homeByKey.set(k,group);
-    state.cards.push({id:uid(),text:text||'表情包',image:image,group,createdAt:Date.now()+Math.random(),blocked:false});added++;
+    keys.add(k);
+    state.cards.push({id:uid(),text:text||'表情包',image:image,group:group,createdAt:Date.now()+Math.random(),blocked:false});added++;
   });
   saveState();
   return {added:added,dup:dup};
@@ -1244,7 +1248,7 @@ function ensureNotifyPermission(){
 function registerSW(){
   if(!('serviceWorker' in navigator))return Promise.resolve(null);
   if(swReg)return Promise.resolve(swReg);
-  return navigator.serviceWorker.register('./sw.js?v=110',{scope:'./'})
+  return navigator.serviceWorker.register('./sw.js?v=111',{scope:'./'})
     .then(reg=>{swReg=reg;syncSWConfig();syncPeriodic();return reg;})
     .catch(()=>null);
 }
@@ -1862,7 +1866,10 @@ function addUserMessage(text,convId){
   maybeSystemReaction(msg.id,conv.id);
   ui.quoteTarget=null;ui.peek.clear();
   const old=$('#draft');if(old){old.value='';if(!ui.draftComposing)autoGrow(old);}
-  ui.draft='';saveState();renderChat();
+  ui.draft='';saveState();
+  /* v111：增量追加新消息，避免全量重建消息列表造成发送卡顿；
+     typing 行由 triggerReply 更新，引用条在 appendUserMessageDOM 里清除。 */
+  if(!appendUserMessageDOM(msg,conv))renderChat();
   triggerReply(false,conv.id);
   const d=$('#draft');if(d)try{d.focus();}catch(e){}
 }
@@ -2336,6 +2343,27 @@ function chatListHTML(list){
     prev=m;
   });
   return out;
+}
+/* v111：发送用户消息时增量追加 DOM，不再每次全量 renderChat。
+   消息量大时（如上百条 + 上千字卡）全量重建整条列表会带来 20ms+ 卡顿；
+   发消息时只需在列表末尾补一条，输入栏节点/焦点/组合状态全部沿用，行为与 renderChat 一致。
+   返回 false 表示当前不适合增量（如不在聊天页、会话切换中），调用方回退到 renderChat。 */
+function appendUserMessageDOM(msg,conv){
+  if(ui.screen!=='chat'||ui.convId!==conv.id)return false;
+  const bg=$('#chat-bg');if(!bg)return false;
+  const empty=bg.querySelector('.empty-chat');if(empty)empty.remove();
+  /* 时间分割线：与上一条消息间隔 ≥30 分钟时先插入一行 */
+  const msgs=convMessages(conv);
+  const prev=msgs.length>=2?msgs[msgs.length-2]:null;
+  if(prev&&(Number(msg.ts)||0)-(Number(prev.ts)||0)>=30*60000){
+    const d=new Date(Number(msg.ts)||0);
+    const label=(d.getMonth()+1)+'月'+d.getDate()+'日 '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+    bg.insertAdjacentHTML('beforeend','<div class="chat-divider" role="separator" aria-label="时间分割线"><span>'+label+'</span></div>');
+  }
+  bg.insertAdjacentHTML('beforeend',messageHTML(msg));
+  const q=$('#screen-chat .quote-compose');if(q)q.remove();
+  scrollBottom();
+  return true;
 }
 function renderChat(keepScroll){
   const scroller=$('#chat-scroll');const pos=keepScroll&&scroller?scroller.scrollTop:null;
@@ -3549,6 +3577,14 @@ const ACTIONS={
       if(c){c.text=text||'表情包';c.image=image;c.group=group;ensureGroups([group]);}
       saveState();
     }else{
+      /* v111：多行内容若含【分组名】标记，按标记解析分组（与批量添加/导入 TXT 一致），
+         避免把带分组标记的整段字卡粘贴进来时全部落进默认分组；无标记时沿用下拉选中的分组。 */
+      const hasGroupMark=/(^|\n)\s*(【[^\n]+?】|\[[^\n]+?\])\s*($|\n)/.test(raw);
+      if(hasGroupMark){
+        const r=addCards(parseCardText(raw));
+        toast('添加 '+r.added+' 张'+(r.dup?' · 去重 '+r.dup+' 张':''));
+        ui.cardImages=[];closeModal();renderCurrent();return;
+      }
       const lines=raw.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
       if(images.length){
         /* 每张图片独立成一张表情包字卡，文本框内容作为它们的文字（可留空） */
