@@ -1068,7 +1068,7 @@ function spellText(){
   return parts.join(SEPS[Math.floor(Math.random()*SEPS.length)]);
 }
 /* 系统消息来源：表情包不再逐条 50% 抽取，而是整次回复先按 STICKER_REPLY_RATE（20%）判定命中；
-   命中时只发 1 张表情包作为独立消息，其余仍按文字类规则抽取。连句三档 25/45/30 × 20% = 5%/9%/6%。
+   命中时只发 1 张表情包作为独立消息，其余仍按文字类规则抽取。连句关闭固定 2 条；连句开启三档 45/35/20 × 20% = 9%/7%/4%。
    文字类在「拼字开启且字卡/灵感池还有未用条目」时按 字卡30% / 灵感30% / 拼字30% / 完全随机10% 抽取：
    完全随机 = 未用字卡、灵感条目与一条拼字结果按条目等概率抽；某类为空时该 30% 并入这个 10% 分支。
    拼字关闭仍按字卡+灵感合并池条数占比抽；池耗尽后拼字开启则 100% 转拼字。
@@ -1267,7 +1267,7 @@ function ensureNotifyPermission(){
 function registerSW(){
   if(!('serviceWorker' in navigator))return Promise.resolve(null);
   if(swReg)return Promise.resolve(swReg);
-  return navigator.serviceWorker.register('./sw.js?v=114',{scope:'./'})
+  return navigator.serviceWorker.register('./sw.js?v=115',{scope:'./'})
     .then(reg=>{swReg=reg;syncSWConfig();syncPeriodic();return reg;})
     .catch(()=>null);
 }
@@ -1608,10 +1608,10 @@ function triggerReply(force,convId){
   const delay=(lo+Math.random()*(hi-lo))*1000;
   if(!force)showTypingFor(conv.id);
   /* 硬截止：即使批量定时器被后台节流或异常吞掉，输入提示也不会无限挂着。
-     v114：上限覆盖整批最多 3 条的两段最大间隔，实际发送进度会提前一步刷新为精确截止时间。 */
+     v115：上限覆盖整批最多 5 条的四段最大间隔，实际发送进度会提前一步刷新为精确截止时间。 */
   if(!force){
     clearTimeout(ui.typingTimer);
-    const maxGap=2*REPLY_GAP_MAX_MS+500;
+    const maxGap=4*REPLY_GAP_MAX_MS+500;
     ui.typingTimer=setTimeout(()=>stopTypingFor(conv.id),delay+maxGap);
   }
   const item={force:!!force,convId:conv.id,at:Date.now()+delay,timer:null};
@@ -1623,12 +1623,12 @@ function triggerReply(force,convId){
   ui.replyPending[conv.id]=item;
   ui.pendingReplyAt=item.at;ui.pendingReplyForce=!!force;
 }
-// 消息条数只由「连句发送」决定：关闭=1条；开启时 1条25% / 2条45% / 3条30%，系统随机决定，每条内容都是一条独立消息，不在一条消息内拼接多张字卡
-// 拼字只影响单条消息的来源，不参与条数：拼字开+连句关=1条，来源按字卡30%/灵感30%/拼字30%/完全随机10%；拼字开+连句开=条数同样按 1条25%/2条45%/3条30%；连句开+拼字关=仅字卡/灵感
+// 消息条数只由「连句发送」决定：关闭=2条；开启时 3条45% / 4条35% / 5条20%，系统随机决定，每条内容都是一条独立消息，不在一条消息内拼接多张字卡
+// 拼字只影响单条消息的来源，不参与条数：拼字开+连句关=2条，来源按字卡30%/灵感30%/拼字30%/完全随机10%；拼字开+连句开=条数同样按 3条45%/4条35%/5条20%；连句开+拼字关=仅字卡/灵感
 function replyCount(){
-  if(!state.config.joinSentences)return 1;
+  if(!state.config.joinSentences)return 2;
   const r=Math.random()*100;
-  return r<25?1:(r<70?2:3);
+  return r<45?3:(r<80?4:5);
 }
 /* 连句发送：每条独立消息之间间隔 1~10 秒（含端点）随机，第一条立即发出 */
 const REPLY_GAP_MIN_MS=1000;
@@ -1658,8 +1658,8 @@ function finishReply(force,convId){
     /* 拍一拍只是额外一条，不占用本次回复：后面继续按 replyCount 发文字，最后一条落地时统一 stopTyping */
   }
   const count=replyCount();
-  /* 表情包整体回复率 20%：先定条数（1条25% / 2条45% / 3条30%），再按 20% 判定是否命中；
-     命中时只发 1 张表情包，故三档的无条件概率分别为 5% / 9% / 6%，合计 20%。 */
+  /* 表情包整体回复率 20%：先定条数（连句关闭固定 2 条；开启时 3条45% / 4条35% / 5条20%），再按 20% 判定是否命中；
+     命中时只发 1 张表情包，故连句开启三档的无条件概率分别为 9% / 7% / 4%，合计 20%。 */
   const stickerHit=stickerPool().length>0&&Math.random()*100<STICKER_REPLY_RATE;
   const contents=pickReplyContents(count,stickerHit);
   let quote=null,quoteId=null;
@@ -2718,9 +2718,9 @@ function renderSettings(){
       toggleRow('引用回复','config.quoteReply')+
       quoteRateRow()+
       toggleRow('连句发送','config.joinSentences')+
-      '<div class="join-hint">关闭时仅发送 1 条消息；开启后系统随机发送 1–3 条独立消息，1 条 25% / 2 条 45% / 3 条 30%；表情包作为独立消息整体概率 20%（三档内分别 5% / 9% / 6%），命中时只发 1 张</div>'+
+      '<div class="join-hint">关闭时发送 2 条独立消息；开启后系统随机发送 3–5 条独立消息，3 条 45% / 4 条 35% / 5 条 20%；表情包作为独立消息整体概率 20%（开启时三档内分别 9% / 7% / 4%），命中时只发 1 张</div>'+
       toggleRow('拼字发送','config.spellEnabled')+
-      '<div class="join-hint">开启后，每条消息按字卡 30%、灵感拾取 30%、拼字 30%、完全随机 10% 抽取（完全随机从所有可用内容中按条目等概率抽）；连句关闭时发送 1 条，连句开启时条数同样按 1 条 25% / 2 条 45% / 3 条 30% 随机；拼字字词由系统随机选取，人为无法操控</div>'+
+      '<div class="join-hint">开启后，每条消息按字卡 30%、灵感拾取 30%、拼字 30%、完全随机 10% 抽取（完全随机从所有可用内容中按条目等概率抽）；连句关闭时发送 2 条，连句开启时条数同样按 3 条 45% / 4 条 35% / 5 条 20% 随机；拼字字词由系统随机选取，人为无法操控</div>'+
       spellCountRow()+
     '</div></div>'+
     '<div class="section"><h2 class="section-title">主 动</h2><div class="panel">'+
