@@ -299,6 +299,7 @@ function makeDefaults(){
       keepAlive:false,
       autoHangup:false,
       soundEnabled:true,
+      receiveSoundEnabled:true,
       lastProactiveAt:0,
       groupChat:false,
       members:members,
@@ -386,6 +387,8 @@ function normalize(s){
   /* v37：后台保活默认关闭，必须由用户手动开启；只有显式 true 才保留开启状态 */
   out.config.keepAlive=out.config.keepAlive===true;
   out.config.autoHangup=!!out.config.autoHangup;
+  /* v110：收到消息音效默认开启；旧存档没有该字段时由默认值补上，只有显式 false 才关闭 */
+  out.config.receiveSoundEnabled=out.config.receiveSoundEnabled!==false;
   /* 已读不回概率固定 15%，忽略历史数据中用户自设值 */
   out.config.ignoreRate=IGNORE_RATE;
   out.config.spellEnabled=!!out.config.spellEnabled;
@@ -537,7 +540,7 @@ function flushSave(){
 function saveState(){clearTimeout(saveTimer);saveTimer=setTimeout(flushSave,100);}
 
 /* ----------------------------------------------------------- small pieces */
-const ui={screen:'conversations',convId:null,draft:'',draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimer:null,pendingReplyAt:0,pendingReplyForce:false,proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,keepAliveExampleAt:0,keepAliveExampleDue:0};
+const ui={screen:'conversations',convId:null,draft:'',draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimer:null,pendingReplyAt:0,pendingReplyForce:false,replyPending:{},replyRunning:null,replyQueue:[],typingTimer:null,proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,keepAliveExampleAt:0,keepAliveExampleDue:0};
 /* 通话：纯装饰，无任何采集能力；来电/接通时刻与挂断时刻纯随机，接通/拒接固定各 50%，无开关、无人为干预 */
 const CALL_REJECT_REASONS=[
   '对方正在忙，暂时无法接听',
@@ -843,6 +846,31 @@ function beep(){
 function playSendSound(){
   if(!state.config.soundEnabled||document.hidden)return;
   beep();
+}
+/* v110：收到消息提示音——两声上行短音，与发送音区分；多次消息密集到达时限频，避免连响 */
+let lastReceiveSoundAt=0;
+function beepReceive(){
+  try{
+    const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
+    audioCtx=audioCtx||new AC();
+    if(audioCtx.state==='suspended')audioCtx.resume();
+    const t=audioCtx.currentTime;
+    [[784,0],[988,.09]].forEach(pair=>{
+      const f=pair[0],off=pair[1];
+      const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+      o.type='sine';o.frequency.setValueAtTime(f,t+off);
+      g.gain.setValueAtTime(.0001,t+off);
+      g.gain.exponentialRampToValueAtTime(.06,t+off+.015);
+      g.gain.exponentialRampToValueAtTime(.0001,t+off+.2);
+      o.connect(g).connect(audioCtx.destination);o.start(t+off);o.stop(t+off+.22);
+    });
+  }catch(e){}
+}
+function playReceiveSound(){
+  if(!state.config.receiveSoundEnabled)return;
+  const now=Date.now();if(now-lastReceiveSoundAt<300)return;
+  lastReceiveSoundAt=now;
+  beepReceive();
 }
 
 /* ------------------------------------------------------------------ voice */
@@ -1216,7 +1244,7 @@ function ensureNotifyPermission(){
 function registerSW(){
   if(!('serviceWorker' in navigator))return Promise.resolve(null);
   if(swReg)return Promise.resolve(swReg);
-  return navigator.serviceWorker.register('./sw.js?v=108',{scope:'./'})
+  return navigator.serviceWorker.register('./sw.js?v=110',{scope:'./'})
     .then(reg=>{swReg=reg;syncSWConfig();syncPeriodic();return reg;})
     .catch(()=>null);
 }
@@ -1529,27 +1557,47 @@ function updateTyping(){
   bar.hidden=!ui.typing||(ui.typingConv&&ui.typingConv!==ui.convId);
   const sp=bar.querySelector('.typing-text');if(sp)sp.textContent=ui.typingText||'正在输入';
 }
+/* v109：输入状态与回复调度解耦。输入提示只由 replyPending / replyRunning 的生命周期决定，
+   切换会话、页面隐藏、重新渲染都不会让它卡住；到点后必定清除，不会超过用户设定时间。 */
+function stopTypingFor(convId){
+  if(convId&&ui.typingConv&&ui.typingConv!==convId)return;
+  clearTimeout(ui.typingTimer);ui.typingTimer=null;
+  ui.typing=false;ui.typingConv=null;updateTyping();
+}
+function showTypingFor(convId){
+  ui.typingText=state.config.typingText||'正在输入';
+  ui.typing=true;ui.typingConv=convId;updateTyping();
+}
+/* 正在分批发送时绝不取消旧批次：新回复排队，等本批发完再按自己的延迟触发 */
+function runReply(force,convId){
+  if(ui.replyRunning){ui.replyQueue.push({force:!!force,convId:convId});return;}
+  finishReply(!!force,convId);
+}
 function triggerReply(force,convId){
   const conv=convById(convId)||activeConv();if(!conv)return;
-  ui.typingText=state.config.typingText||'正在输入';
-  if(ui.convId===conv.id){
-    const show=!force;
-    ui.typing=show;ui.typingConv=show?conv.id:null;updateTyping();
-  }
-  clearTimeout(ui.replyTimer);
-  /* 新回复到来时取消上一条回复尚未发完的分批，避免两批消息交错 */
-  if(Array.isArray(ui.replyBatch)){ui.replyBatch.forEach(k=>clearTimeout(k));ui.replyBatch=[];}
+  if(ui.replyRunning){ui.replyQueue.push({force:!!force,convId:conv.id});return;}
+  const prev=ui.replyPending[conv.id];
+  if(prev){clearTimeout(prev.timer);delete ui.replyPending[conv.id];}
   const c=state.config;
   const toSec=(v,u)=>Math.max(0,Number(v)||0)*((u==='m')?60:1);
   let lo=toSec(c.delayMin,c.delayMinUnit),hi=toSec(c.delayMax,c.delayMaxUnit);
   if(hi<lo){const t=lo;lo=hi;hi=t;}
   const delay=(lo+Math.random()*(hi-lo))*1000;
-  ui.pendingReplyAt=Date.now()+delay;
-  ui.pendingReplyForce=!!force;
-  ui.replyTimer=setTimeout(()=>{
+  if(!force)showTypingFor(conv.id);
+  /* 硬截止：即使批量定时器被后台节流或异常吞掉，输入提示也不会无限/超时显示 */
+  if(!force){
+    clearTimeout(ui.typingTimer);
+    const maxGap=(c.joinSentences?2:0)*REPLY_GAP_MAX_MS+500;
+    ui.typingTimer=setTimeout(()=>stopTypingFor(conv.id),delay+maxGap);
+  }
+  const item={force:!!force,convId:conv.id,at:Date.now()+delay,timer:null};
+  item.timer=setTimeout(()=>{
+    if(ui.replyPending[conv.id]===item)delete ui.replyPending[conv.id];
     ui.pendingReplyAt=0;ui.pendingReplyForce=null;
-    finishReply(!!force,conv.id);
+    runReply(item.force,item.convId);
   },delay);
+  ui.replyPending[conv.id]=item;
+  ui.pendingReplyAt=item.at;ui.pendingReplyForce=!!force;
 }
 // 消息条数只由「连句发送」决定：关闭=1条；开启时 1条25% / 2条45% / 3条30%，系统随机决定，每条内容都是一条独立消息，不在一条消息内拼接多张字卡
 // 拼字只影响单条消息的来源，不参与条数：拼字开+连句关=1条，来源按字卡30%/灵感30%/拼字30%/完全随机10%；拼字开+连句开=条数同样按 1条25%/2条45%/3条30%；连句开+拼字关=仅字卡/灵感
@@ -1564,12 +1612,19 @@ const REPLY_GAP_MAX_MS=10000;
 function finishReply(force,convId){
   const conv=convById(convId)||activeConv();if(!conv)return;
   const active=ui.convId===conv.id;
-  const stopTyping=()=>{if(active){ui.typing=false;ui.typingConv=null;updateTyping();}};
+  const release=()=>{
+    if(ui.replyRunning===conv.id)ui.replyRunning=null;
+    stopTypingFor(conv.id);
+    const next=ui.replyQueue.shift();
+    if(next&&convById(next.convId))setTimeout(()=>triggerReply(next.force,next.convId),0);
+  };
+  ui.replyRunning=conv.id;
+  playReceiveSound();
   const c=state.config,msgs=convMessages(conv);
   msgs.forEach(m=>{if(m.role==='user'){m.received=true;m.read=true;}});
   if(!force&&c.ignoreEnabled&&Math.random()*100<IGNORE_RATE){
     msgs.push({id:uid(),role:'other',type:'ignored',text:'对方已读不回',ts:Date.now(),read:false,memberId:null,quote:null});
-    saveState();bumpUnread(conv.id);stopTyping();if(active&&!document.hidden)renderChat();return;
+    saveState();bumpUnread(conv.id);release();if(active&&!document.hidden)renderChat();return;
   }
   const tpls=pokeTemplates();
   if(tpls.length&&Math.random()*100<POKE_RATE){
@@ -1599,19 +1654,27 @@ function finishReply(force,convId){
     msgs.push({id:uid(),role:'other',text:text,image:image,ts:Date.now(),memberId:sender?sender.id:null,quote:i===0?quote:null,quoteId:i===0?quoteId:null,read:false});
     saveState();bumpUnread(conv.id);if(active&&!document.hidden)renderChat();notify(text||'[表情包]',sender,conv);
   };
+  if(!contents.length){release();return;}
   /* 每一条内容都是一条独立消息依次发出；句数概率即消息条数，不在一条消息里拼接多张字卡 */
-  /* 第一条立即发出，其后每条与前一条间隔 1~10 秒（含端点）随机，逐条累加；同一批的随机间隔预先固定，避免重渲染导致间隔漂移 */
-  if(!Array.isArray(ui.replyBatch))ui.replyBatch=[];
-  ui.replyBatch.forEach(k=>clearTimeout(k));ui.replyBatch=[];
+  /* 第一条立即发出，其后每条与前一条间隔 1~10 秒随机、逐条累加；同一批间隔预先固定。
+     v109：不再被新回复取消——新回复进入队列，本批发完后才轮到它。 */
+  const batch=[];
+  ui.replyBatch=batch;
   let at=0;
   contents.forEach((item,i)=>{
     if(i>0)at+=REPLY_GAP_MIN_MS+Math.floor(Math.random()*(REPLY_GAP_MAX_MS-REPLY_GAP_MIN_MS+1));
     const h=setTimeout(()=>{
-      ui.replyBatch=ui.replyBatch.filter(x=>x!==h);
+      const idx=batch.indexOf(h);if(idx>=0)batch.splice(idx,1);
       sendOne(item,i);
-      if(i===contents.length-1)stopTyping();
+      /* v109：输入提示只代表“对方在组织第一条回复”，第一条落地即结束，
+         不再因为连句间隔拖到最后一才消失（用户设定的等待时间才是它的上限） */
+      if(i===0)stopTypingFor(conv.id);
+      if(i===contents.length-1){
+        if(ui.replyBatch===batch)ui.replyBatch=[];
+        release();
+      }
     },at);
-    ui.replyBatch.push(h);
+    batch.push(h);
   });
 }
 function fireProactive(){
@@ -1711,11 +1774,16 @@ function scheduleProactive(){
 }
 function reconcileBackground(){
   const now=Date.now();
-  if(ui.pendingReplyAt&&now>=ui.pendingReplyAt){
-    clearTimeout(ui.replyTimer);ui.pendingReplyAt=0;
-    const force=!!ui.pendingReplyForce;ui.pendingReplyForce=null;
-    const conv=activeConv();if(conv)finishReply(force,conv.id);
-  }
+  /* v109：按会话对账逾期回复，避免用 activeConv() 把 A 的回复补到 B，也避免多个会话互相覆盖 */
+  Object.keys(ui.replyPending||{}).forEach(id=>{
+    const item=ui.replyPending[id];
+    if(!item||!convById(id)){delete ui.replyPending[id];return;}
+    if(now>=item.at){
+      clearTimeout(item.timer);delete ui.replyPending[id];
+      ui.pendingReplyAt=0;ui.pendingReplyForce=null;
+      runReply(item.force,id);
+    }
+  });
   /* 保活开关是前端持续调度的总闸：开启时常驻心跳，关闭时彻底停止并释放 Wake Lock */
   if(state.config.keepAlive)startKeepAlive();else stopKeepAlive();
   const min=Number(state.config.proactiveMin)||0;
@@ -1933,6 +2001,7 @@ function answerQuiz(convId,msgId){
      （正在该会话聊天页查看时由 bumpUnread 内部判定不计），并刷新列表预览与角标 */
   bumpUnread(convId);
   if(ui.convId===convId&&ui.screen==='chat')renderChat();
+  playReceiveSound();
   notify('问卷已回复：'+labels.join('、'),null,conv);
 }
 function clearQuizTimers(){
@@ -1944,6 +2013,9 @@ function clearRuntimeTimers(){
   clearQuizTimers();clearReactionTimers();clearLetterTimers();
   stopKeepAlive();
   clearTimeout(ui.replyTimer);ui.replyTimer=null;ui.pendingReplyAt=0;ui.pendingReplyForce=false;
+  Object.keys(ui.replyPending||{}).forEach(id=>clearTimeout((ui.replyPending[id]||{}).timer));
+  ui.replyPending={};ui.replyQueue=[];ui.replyRunning=null;
+  clearTimeout(ui.typingTimer);ui.typingTimer=null;ui.typing=false;ui.typingConv=null;updateTyping();
   clearTimeout(ui.proTimer);ui.proTimer=null;ui.nextProactiveAt=0;
   clearTimeout(ui.diaryTimer);ui.diaryTimer=null;ui.diaryNextAt=0;
   if(Array.isArray(ui.replyBatch)){ui.replyBatch.forEach(k=>clearTimeout(k));ui.replyBatch=[];}
@@ -2611,6 +2683,8 @@ function renderSettings(){
       toggleRow('允许系统自动挂断','config.autoHangup')+
       '<div class="join-hint">默认关闭；关闭时通话只能由用户挂断，后台仍会计时。开启后系统会在通话中纯随机挂断，挂断原因也从日常原因中随机抽取</div>'+
       toggleRow('发送音效','config.soundEnabled')+
+      toggleRow('收到消息音效','config.receiveSoundEnabled')+
+      '<div class="join-hint">开启后，收到系统回复、问卷作答或书信回信时会播放提示音；与系统通知开关相互独立</div>'+
     '</div></div>'+
     '<div class="section"><h2 class="section-title">外 观</h2>'+
       '<div class="panel"><div class="field"><div class="seg">'+seg+'</div></div>'+
@@ -2765,6 +2839,7 @@ function answerLetter(letterId){
   recountLetterUnread();saveState();
   /* 写信表单正在编辑时不整页重建，避免回信到达打断输入；未读角标已由 recountLetterUnread 更新 */
   if(ui.screen==='letters'&&ui.letterView!=='compose')renderLetters();
+  playReceiveSound();
   notify('你有一封新的回信',null,null);
 }
 function reconcileLetters(){
